@@ -62,11 +62,13 @@ class ANN(BaseModel):
             "hidden_layer_sizes": [(i, ) for i in range(5, 30)] +
                                   [(i, int(i * 0.5)) for i in range(5, 30)] +
                                   [(i, int(i * 0.75)) for i in range(5, 30)],
-            "solver": ["lbfgs", "adam"],
+            "solver": ["adam"],
             "learning_rate_init": [0.01, 0.001, 0.0001],
-            "max_iter": [10000],
+            "max_iter": [500],
             "tol": [1e-4],
-            "activation": ["tanh", "relu"]
+            "activation": ["tanh", "relu"],
+            "early_stopping": [True],
+            "n_iter_no_change": [10],
         }
         self.scaler = StandardScaler()
 
