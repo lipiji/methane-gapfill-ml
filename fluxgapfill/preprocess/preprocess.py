@@ -15,10 +15,32 @@ def _preprocess_site(
         n_grid, n_mc, eval_frac, n_train, seed
 ):
     """Preprocess a single site. Called in parallel by preprocess()."""
-    print(f"Data preprocessing... - site: {site}")
-
     site_data_dir = data_dir / site
     site_data_path = site_data_dir / "raw.csv"
+    train_data_dir = site_data_dir / "training"
+    site_args_path = site_data_dir / "args.json"
+
+    # Skip if already preprocessed with identical parameters.
+    _skip_keys = {'data_dir', 'sites', 'n_jobs', 'kwargs'}
+    if site_args_path.exists():
+        with site_args_path.open() as f:
+            prev_args = json.load(f)
+        args_match = all(
+            prev_args.get(k) == v
+            for k, v in args.items()
+            if k not in _skip_keys
+        )
+        all_outputs_exist = (
+            (site_data_dir / "test.csv").exists()
+            and (site_data_dir / "gap.csv").exists()
+            and all((train_data_dir / f"train{i+1}.csv").exists() for i in range(n_train))
+            and all((train_data_dir / f"valid{i+1}.csv").exists() for i in range(n_train))
+        )
+        if args_match and all_outputs_exist:
+            print(f"Data preprocessing... - site: {site}\n - Already complete, skipping.\n")
+            return
+
+    print(f"Data preprocessing... - site: {site}")
 
     if site == 'TEST':
         site_data = load_test_data()
@@ -84,7 +106,6 @@ def _preprocess_site(
             val_set.shape[0] + train_set.shape[0]
         )
 
-    train_data_dir = site_data_dir / "training"
     train_data_dir.mkdir(exist_ok=True)
     for i, (train_set, valid_set) in enumerate(train_valid_pairs):
         train_set.to_csv(train_data_dir / f"train{i+1}.csv", index=False)
@@ -92,7 +113,6 @@ def _preprocess_site(
     test_set.to_csv(site_data_dir / "test.csv", index=False)
     gap_set.to_csv(site_data_dir / "gap.csv", index=False)
 
-    site_args_path = site_data_dir / "args.json"
     with site_args_path.open('w') as f:
         json.dump(args, f)
 
