@@ -1,15 +1,27 @@
 import subprocess
 import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator
 from sklearn.linear_model import LassoCV
 from sklearn.model_selection import RandomizedSearchCV
-from sklearn.neural_network import MLPRegressor
 from sklearn.ensemble import RandomForestRegressor
 from xgboost.sklearn import XGBRegressor
 from sklearn.preprocessing import StandardScaler
 
+try:
+    import torch
+    import torch.nn as nn
+    _TORCH_AVAILABLE = True
+except ImportError:
+    from sklearn.neural_network import MLPRegressor
+    _TORCH_AVAILABLE = False
+
 from .base import BaseModel
 
+
+# ---------------------------------------------------------------------------
+# XGBoost GPU detection
+# ---------------------------------------------------------------------------
 
 def _get_xgb_gpu_params():
     """Return XGBoost GPU params if CUDA is available, else empty dict."""
@@ -28,6 +40,99 @@ def _get_xgb_gpu_params():
 
 _XGB_GPU_PARAMS = _get_xgb_gpu_params()
 
+
+# ---------------------------------------------------------------------------
+# PyTorch MLP (sklearn-compatible)
+# ---------------------------------------------------------------------------
+
+class _TorchMLPRegressor(BaseEstimator):
+    """Sklearn-compatible MLP regressor backed by PyTorch (GPU-capable).
+
+    Inherits BaseEstimator so sklearn's clone() and RandomizedSearchCV work
+    without any extra plumbing.
+    """
+
+    def __init__(self, hidden_layer_sizes=(16,), activation='relu',
+                 learning_rate_init=0.001, max_iter=500, tol=1e-4,
+                 n_iter_no_change=10):
+        self.hidden_layer_sizes = hidden_layer_sizes
+        self.activation = activation
+        self.learning_rate_init = learning_rate_init
+        self.max_iter = max_iter
+        self.tol = tol
+        self.n_iter_no_change = n_iter_no_change
+
+    def _build_net(self, input_dim):
+        act = nn.Tanh if self.activation == 'tanh' else nn.ReLU
+        sizes = [input_dim] + list(self.hidden_layer_sizes)
+        layers = []
+        for i in range(len(sizes) - 1):
+            layers += [nn.Linear(sizes[i], sizes[i + 1]), act()]
+        layers.append(nn.Linear(sizes[-1], 1))
+        return nn.Sequential(*layers)
+
+    @staticmethod
+    def _as_float32(arr):
+        if hasattr(arr, 'values'):
+            arr = arr.values
+        return np.asarray(arr, dtype=np.float32)
+
+    def fit(self, X, y):
+        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        Xt = torch.tensor(self._as_float32(X), device=device)
+        yt = torch.tensor(self._as_float32(y), device=device)
+
+        # Random 10% hold-out for early stopping
+        n = len(Xt)
+        perm = torch.randperm(n, device=device)
+        n_val = max(1, n // 10)
+        val_idx, tr_idx = perm[:n_val], perm[n_val:]
+        Xtr, Xval = Xt[tr_idx], Xt[val_idx]
+        ytr, yval = yt[tr_idx], yt[val_idx]
+
+        net = self._build_net(Xt.shape[1]).to(device)
+        opt = torch.optim.Adam(net.parameters(), lr=self.learning_rate_init)
+        mse = nn.MSELoss()
+
+        best_val = float('inf')
+        no_improve = 0
+        best_state = None
+
+        for _ in range(self.max_iter):
+            net.train()
+            opt.zero_grad()
+            mse(net(Xtr).squeeze(-1), ytr).backward()
+            opt.step()
+
+            net.eval()
+            with torch.no_grad():
+                val_loss = mse(net(Xval).squeeze(-1), yval).item()
+
+            if best_val - val_loss > self.tol:
+                best_val = val_loss
+                no_improve = 0
+                best_state = {k: v.clone() for k, v in net.state_dict().items()}
+            else:
+                no_improve += 1
+                if no_improve >= self.n_iter_no_change:
+                    break
+
+        if best_state is not None:
+            net.load_state_dict(best_state)
+        self.net_ = net
+        self.device_ = device
+        return self
+
+    def predict(self, X):
+        Xt = torch.tensor(self._as_float32(X), device=self.device_)
+        self.net_.eval()
+        with torch.no_grad():
+            return self.net_(Xt).squeeze(-1).cpu().numpy()
+
+
+# ---------------------------------------------------------------------------
+# Model classes
+# ---------------------------------------------------------------------------
 
 class Lasso(BaseModel):
     """Class for Lasso model."""
@@ -58,31 +163,39 @@ class Lasso(BaseModel):
 
 
 class ANN(BaseModel):
-    """Class for Artificial Neural Network model."""
+    """MLP regressor using PyTorch for GPU acceleration (falls back to
+    sklearn MLPRegressor if torch is not installed)."""
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.model = MLPRegressor()
-        self.param_dist = {
-            "hidden_layer_sizes": [(i, ) for i in range(5, 30)] +
-                                  [(i, int(i * 0.5)) for i in range(5, 30)] +
-                                  [(i, int(i * 0.75)) for i in range(5, 30)],
-            "solver": ["adam"],
-            "learning_rate_init": [0.01, 0.001, 0.0001],
-            "max_iter": [500],
-            "tol": [1e-4],
-            "activation": ["tanh", "relu"],
-            "early_stopping": [True],
-            "n_iter_no_change": [10],
-        }
+        if _TORCH_AVAILABLE:
+            self.model = _TorchMLPRegressor()
+            self.param_dist = {
+                "hidden_layer_sizes": [(i,) for i in range(5, 30)] +
+                                      [(i, int(i * 0.5)) for i in range(5, 30)] +
+                                      [(i, int(i * 0.75)) for i in range(5, 30)],
+                "learning_rate_init": [0.01, 0.001, 0.0001],
+                "activation": ["tanh", "relu"],
+            }
+        else:
+            self.model = MLPRegressor()
+            self.param_dist = {
+                "hidden_layer_sizes": [(i,) for i in range(5, 30)] +
+                                      [(i, int(i * 0.5)) for i in range(5, 30)] +
+                                      [(i, int(i * 0.75)) for i in range(5, 30)],
+                "solver": ["adam"],
+                "learning_rate_init": [0.01, 0.001, 0.0001],
+                "max_iter": [500],
+                "tol": [1e-4],
+                "activation": ["tanh", "relu"],
+                "early_stopping": [True],
+                "n_iter_no_change": [10],
+            }
         self.scaler = StandardScaler()
-
 
     @property
     def feature_importances(self):
-        # MLP has no intrinsic feature importance values.
-        self.model.feature_importances_ = [
-            -float("inf") for _ in self.predictors
-        ]
+        self.model.feature_importances_ = [-float("inf") for _ in self.predictors]
 
 
 class RandomForest(BaseModel):
