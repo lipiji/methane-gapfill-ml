@@ -172,7 +172,7 @@ class Lasso(BaseModel):
         super().__init__(**kwargs)
         self.model = LassoCV(
             eps=0.001,
-            n_alphas=100,
+            alphas=100,
             max_iter=10000,
             tol=1e-4,
             cv=self.cv
