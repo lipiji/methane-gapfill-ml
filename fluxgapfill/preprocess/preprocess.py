@@ -22,9 +22,14 @@ def _preprocess_site(
 
     # Skip if already preprocessed with identical parameters.
     _skip_keys = {'data_dir', 'sites', 'n_jobs', 'kwargs'}
+    prev_args = None
     if site_args_path.exists():
-        with site_args_path.open() as f:
-            prev_args = json.load(f)
+        try:
+            with site_args_path.open() as f:
+                prev_args = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            pass  # corrupted file — re-run preprocessing
+    if prev_args is not None:
         args_match = all(
             prev_args.get(k) == v
             for k, v in args.items()

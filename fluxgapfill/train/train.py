@@ -81,7 +81,7 @@ def train(
     """
     general_args = ['sites', 'models', 'predictors', 'predictors_paths',
                     'overwrite_existing_models', 'n_jobs']
-    args = locals()
+    args = locals().copy()
     data_dir = Path(data_dir)
     if isinstance(sites, str):
         sites = sites.split(",")

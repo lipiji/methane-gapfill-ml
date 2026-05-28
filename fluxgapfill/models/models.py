@@ -1,7 +1,7 @@
 import subprocess
 import numpy as np
 import pandas as pd
-from sklearn.base import BaseEstimator
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.linear_model import LassoCV
 from sklearn.model_selection import RandomizedSearchCV
 from sklearn.ensemble import RandomForestRegressor
@@ -45,11 +45,11 @@ _XGB_GPU_PARAMS = _get_xgb_gpu_params()
 # PyTorch MLP (sklearn-compatible)
 # ---------------------------------------------------------------------------
 
-class _TorchMLPRegressor(BaseEstimator):
+class _TorchMLPRegressor(RegressorMixin, BaseEstimator):
     """Sklearn-compatible MLP regressor backed by PyTorch (GPU-capable).
 
-    Inherits BaseEstimator so sklearn's clone() and RandomizedSearchCV work
-    without any extra plumbing.
+    Inherits RegressorMixin + BaseEstimator so sklearn clone() and
+    RandomizedSearchCV work without extra plumbing.
     """
 
     def __init__(self, hidden_layer_sizes=(16,), activation='relu',
@@ -75,20 +75,24 @@ class _TorchMLPRegressor(BaseEstimator):
     def _as_float32(arr):
         if hasattr(arr, 'values'):
             arr = arr.values
-        return np.asarray(arr, dtype=np.float32)
+        return np.ascontiguousarray(np.asarray(arr, dtype=np.float32))
 
-    def fit(self, X, y):
-        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-        Xt = torch.tensor(self._as_float32(X), device=device)
-        yt = torch.tensor(self._as_float32(y), device=device)
+    def _train(self, X_np, y_np, device):
+        """Core training loop on the specified device."""
+        Xt = torch.tensor(X_np, device=device)
+        yt = torch.tensor(y_np, device=device)
 
-        # Random 10% hold-out for early stopping
         n = len(Xt)
         perm = torch.randperm(n, device=device)
-        n_val = max(1, n // 10)
-        val_idx, tr_idx = perm[:n_val], perm[n_val:]
-        Xtr, Xval = Xt[tr_idx], Xt[val_idx]
-        ytr, yval = yt[tr_idx], yt[val_idx]
+        # Require at least 1 training sample after val split
+        n_val = max(1, n // 10) if n > 1 else 0
+        if n_val > 0:
+            val_idx, tr_idx = perm[:n_val], perm[n_val:]
+            Xtr, Xval = Xt[tr_idx], Xt[val_idx]
+            ytr, yval = yt[tr_idx], yt[val_idx]
+        else:
+            Xtr, ytr = Xt, yt
+            Xval, yval = Xt, yt  # degenerate: no early stopping
 
         net = self._build_net(Xt.shape[1]).to(device)
         opt = torch.optim.Adam(net.parameters(), lr=self.learning_rate_init)
@@ -119,12 +123,40 @@ class _TorchMLPRegressor(BaseEstimator):
 
         if best_state is not None:
             net.load_state_dict(best_state)
+        return net
+
+    def fit(self, X, y):
+        X_np = self._as_float32(X)
+        y_np = self._as_float32(y)
+
+        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        if device.type == 'cuda':
+            try:
+                net = self._train(X_np, y_np, device)
+                torch.cuda.empty_cache()
+            except RuntimeError as e:
+                if 'cuda' in str(e).lower() or 'out of memory' in str(e).lower():
+                    print(f" - ANN GPU failed ({type(e).__name__}), retrying on CPU.")
+                    torch.cuda.empty_cache()
+                    device = torch.device('cpu')
+                    net = self._train(X_np, y_np, device)
+                else:
+                    raise
+        else:
+            net = self._train(X_np, y_np, device)
+
         self.net_ = net
         self.device_ = device
         return self
 
     def predict(self, X):
-        Xt = torch.tensor(self._as_float32(X), device=self.device_)
+        X_np = self._as_float32(X)
+        # Migrate model if loaded on a host with different CUDA availability
+        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        if device != self.device_:
+            self.net_ = self.net_.to(device)
+            self.device_ = device
+        Xt = torch.tensor(X_np, device=self.device_)
         self.net_.eval()
         with torch.no_grad():
             return self.net_(Xt).squeeze(-1).cpu().numpy()
