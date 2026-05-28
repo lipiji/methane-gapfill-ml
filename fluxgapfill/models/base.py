@@ -45,7 +45,9 @@ class BaseModel(object):
         """Impute missing predictors."""
         if X.isna().any().any():
             self.imputer = SimpleImputer(missing_values=np.nan, strategy='mean')
-            X.loc[:, :] = self.imputer.fit_transform(X)
+            X = pd.DataFrame(
+                self.imputer.fit_transform(X), index=X.index, columns=X.columns
+            )
         else:
             self.imputer = None
         return X
@@ -56,7 +58,9 @@ class BaseModel(object):
         X = self.impute(X)
 
         if self.scaler is not None:
-            X.loc[:, :] = self.scaler.fit_transform(X)
+            X = pd.DataFrame(
+                self.scaler.fit_transform(X), index=X.index, columns=X.columns
+            )
         random_search = RandomizedSearchCV(
             estimator=self.model,
             param_distributions=self.param_dist,
@@ -73,9 +77,13 @@ class BaseModel(object):
     def predict(self, X):
         X = self.preprocess(X)
         if self.imputer is not None:
-            X.loc[:, :] = self.imputer.transform(X)
+            X = pd.DataFrame(
+                self.imputer.transform(X), index=X.index, columns=X.columns
+            )
         if self.scaler is not None:
-            X.loc[:, :] = self.scaler.transform(X)
+            X = pd.DataFrame(
+                self.scaler.transform(X), index=X.index, columns=X.columns
+            )
         return self.model.predict(X)
 
     def evaluate(self, X, y, metric):

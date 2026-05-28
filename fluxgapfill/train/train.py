@@ -152,6 +152,20 @@ def train(
                     with args_path.open('w') as f:
                         json.dump(args, f)
 
+                # Skip entirely if all folds and results are already on disk.
+                scores_path = model_dir / "training_results.csv"
+                all_folds_exist = all(
+                    (model_dir / f"model{i+1}.pkl").exists()
+                    for i in range(n_train)
+                )
+                if not overwrite_existing_models and scores_path.exists() and all_folds_exist:
+                    print(f"Model training...\n" +
+                          f" - site: {site}\n" +
+                          f" - model: {model}\n" +
+                          f" - predictors: {predictor_subset_name}\n" +
+                          f" - Already complete, skipping.\n")
+                    continue
+
                 predictor_subset_print = predictor_subset
                 if 'all' in predictor_subset_print:
                     predictor_subset_print = add_all_predictors(
@@ -182,7 +196,6 @@ def train(
                         scores[metric].append(score)
 
                 scores_df = pd.DataFrame(scores)
-                scores_path = model_dir / "training_results.csv"
                 scores_df.to_csv(scores_path, index=False)
 
             print(f" - Done model training.\n")

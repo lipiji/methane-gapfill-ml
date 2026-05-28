@@ -1,6 +1,8 @@
 import subprocess
 import numpy as np
+import pandas as pd
 from sklearn.linear_model import LassoCV
+from sklearn.model_selection import RandomizedSearchCV
 from sklearn.neural_network import MLPRegressor
 from sklearn.ensemble import RandomForestRegressor
 from xgboost.sklearn import XGBRegressor
@@ -44,7 +46,9 @@ class Lasso(BaseModel):
         X = self.preprocess(X)
         X = self.impute(X)
 
-        X.loc[:, :] = self.scaler.fit_transform(X)
+        X = pd.DataFrame(
+            self.scaler.fit_transform(X), index=X.index, columns=X.columns
+        )
 
         self.model.fit(X, y)
         self.predictors = X.columns.tolist() + ['intercept']
@@ -117,6 +121,32 @@ class XGBoost(BaseModel):
         if not _XGB_GPU_PARAMS:
             self.param_dist["n_jobs"] = [-1]
         self.scaler = None
+
+    def fit(self, X, y):
+        X = self.preprocess(X)
+        X = self.impute(X)
+        if _XGB_GPU_PARAMS:
+            try:
+                self._run_search(X, y, XGBRegressor(**_XGB_GPU_PARAMS), self.param_dist)
+                return
+            except Exception:
+                # GPU busy or unavailable at runtime — fall back to CPU
+                pass
+        cpu_dist = dict(self.param_dist, n_jobs=[-1])
+        self._run_search(X, y, XGBRegressor(n_jobs=-1), cpu_dist)
+
+    def _run_search(self, X, y, estimator, param_dist):
+        rs = RandomizedSearchCV(
+            estimator=estimator,
+            param_distributions=param_dist,
+            n_iter=self.n_iter,
+            cv=self.cv,
+            scoring="neg_mean_squared_error",
+            n_jobs=self.inner_n_jobs,
+        )
+        rs.fit(X, y)
+        self.model = rs.best_estimator_
+        self.predictors = X.columns.tolist()
 
 
 def get_model_class(model):
