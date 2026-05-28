@@ -10,9 +10,17 @@ from .load import load_raw_data, load_test_data
 from .artificial import learn_gap_dist, sample_artificial_gaps
 
 
+def _nonempty(path):
+    """Return True if path exists and has at least one byte of content."""
+    try:
+        return path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def _preprocess_site(
         site, data_dir, args, na_values, split_method, dist,
-        n_grid, n_mc, eval_frac, n_train, seed
+        n_grid, n_mc, eval_frac, n_train, seed, overwrite
 ):
     """Preprocess a single site. Called in parallel by preprocess()."""
     site_data_dir = data_dir / site
@@ -21,29 +29,35 @@ def _preprocess_site(
     site_args_path = site_data_dir / "args.json"
 
     # Skip if already preprocessed with identical parameters.
-    _skip_keys = {'data_dir', 'sites', 'n_jobs', 'kwargs'}
-    prev_args = None
-    if site_args_path.exists():
-        try:
-            with site_args_path.open() as f:
-                prev_args = json.load(f)
-        except (json.JSONDecodeError, OSError):
-            pass  # corrupted file — re-run preprocessing
-    if prev_args is not None:
-        args_match = all(
-            prev_args.get(k) == v
-            for k, v in args.items()
-            if k not in _skip_keys
-        )
-        all_outputs_exist = (
-            (site_data_dir / "test.csv").exists()
-            and (site_data_dir / "gap.csv").exists()
-            and all((train_data_dir / f"train{i+1}.csv").exists() for i in range(n_train))
-            and all((train_data_dir / f"valid{i+1}.csv").exists() for i in range(n_train))
-        )
-        if args_match and all_outputs_exist:
-            print(f"Data preprocessing... - site: {site}\n - Already complete, skipping.\n")
-            return
+    # args.json is written LAST, so its presence guarantees all CSVs
+    # finished writing. We also verify files are non-empty to catch
+    # truncation from a mid-write crash.
+    _skip_keys = {'data_dir', 'sites', 'n_jobs', 'overwrite', 'kwargs'}
+    if not overwrite:
+        prev_args = None
+        if site_args_path.exists():
+            try:
+                with site_args_path.open() as f:
+                    prev_args = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                pass  # corrupted args.json — re-run
+        if prev_args is not None:
+            args_match = all(
+                prev_args.get(k) == v
+                for k, v in args.items()
+                if k not in _skip_keys
+            )
+            train_csvs = [train_data_dir / f"train{i+1}.csv" for i in range(n_train)]
+            valid_csvs = [train_data_dir / f"valid{i+1}.csv" for i in range(n_train)]
+            all_outputs_valid = (
+                _nonempty(site_data_dir / "test.csv")
+                and (site_data_dir / "gap.csv").exists()  # gap.csv may be legitimately empty
+                and all(_nonempty(p) for p in train_csvs)
+                and all(_nonempty(p) for p in valid_csvs)
+            )
+            if args_match and all_outputs_valid:
+                print(f"Data preprocessing... - site: {site}\n - Already complete, skipping.\n")
+                return
 
     print(f"Data preprocessing... - site: {site}")
 
@@ -118,6 +132,7 @@ def _preprocess_site(
     test_set.to_csv(site_data_dir / "test.csv", index=False)
     gap_set.to_csv(site_data_dir / "gap.csv", index=False)
 
+    # Write args last — its presence is the integrity marker for this site.
     with site_args_path.open('w') as f:
         json.dump(args, f)
 
@@ -137,6 +152,7 @@ def preprocess(
         n_train=10,
         seed=1000,
         n_jobs=1,
+        overwrite=False,
         **kwargs
 ):
     """
@@ -178,6 +194,8 @@ def preprocess(
         seed (int): Random seed to initialize pseudorandom number generator.
         n_jobs (int): Number of parallel jobs for multi-site processing.
                       -1 uses all available CPU cores. Default: 1 (sequential).
+        overwrite (bool): Force re-preprocessing even if outputs already exist.
+                          Default: False.
 
     Writes all preprocessed data to data/{SiteID}/ for each {SiteID}
     """
@@ -193,7 +211,7 @@ def preprocess(
     Parallel(n_jobs=n_jobs)(
         delayed(_preprocess_site)(
             site, data_dir, args, na_values, split_method, dist,
-            n_grid, n_mc, eval_frac, n_train, seed
+            n_grid, n_mc, eval_frac, n_train, seed, overwrite
         )
         for site in sites
     )
