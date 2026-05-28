@@ -138,7 +138,9 @@ def train(
                     for key, value in args.items():
                         if key in general_args:
                             continue
-                        prev_value = prev_args[key]
+                        if key not in prev_args:
+                            continue  # new parameter added since model was saved
+                        prev_value = prev_args.get(key)
                         if prev_value != value:
                             raise ValueError(
                                 f"You supplied {key}={value} but the saved model" +

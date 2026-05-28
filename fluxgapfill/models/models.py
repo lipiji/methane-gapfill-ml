@@ -129,9 +129,8 @@ class XGBoost(BaseModel):
             try:
                 self._run_search(X, y, XGBRegressor(**_XGB_GPU_PARAMS), self.param_dist)
                 return
-            except Exception:
-                # GPU busy or unavailable at runtime — fall back to CPU
-                pass
+            except Exception as e:
+                print(f" - XGBoost GPU failed ({type(e).__name__}: {e}), retrying on CPU.")
         cpu_dist = dict(self.param_dist, n_jobs=[-1])
         self._run_search(X, y, XGBRegressor(n_jobs=-1), cpu_dist)
 
