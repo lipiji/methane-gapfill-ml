@@ -168,7 +168,7 @@ def train(
                           f" - Already complete, skipping.\n")
                     continue
 
-                predictor_subset_print = predictor_subset
+                predictor_subset_print = list(predictor_subset)
                 if 'all' in predictor_subset_print:
                     predictor_subset_print = add_all_predictors(
                         predictor_subset_print, train_sets[0].columns
