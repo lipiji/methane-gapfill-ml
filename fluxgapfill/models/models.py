@@ -16,6 +16,12 @@ except ImportError:
     from sklearn.neural_network import MLPRegressor
     _TORCH_AVAILABLE = False
 
+try:
+    from cuml.ensemble import RandomForestRegressor as _cuRFR
+    _CUML_AVAILABLE = True
+except ImportError:
+    _CUML_AVAILABLE = False
+
 from .base import BaseModel
 
 
@@ -172,7 +178,7 @@ class Lasso(BaseModel):
         super().__init__(**kwargs)
         self.model = LassoCV(
             eps=0.001,
-            alphas=100,
+            n_alphas=100,
             max_iter=10000,
             tol=1e-4,
             cv=self.cv
@@ -231,19 +237,62 @@ class ANN(BaseModel):
 
 
 class RandomForest(BaseModel):
-    """Class for Random Forest model."""
+    """Class for Random Forest model. Uses cuML GPU RF when available, else sklearn."""
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.model = RandomForestRegressor(n_jobs=1)
-        self.param_dist = {
-            "n_estimators": np.linspace(start=50, stop=500, num=10).astype(int),
-            "max_features": [1.0, 'sqrt'],
-            "max_depth": list(np.linspace(10, 110, num=11).astype(int)) + [None],
-            "min_samples_split": [2, 5, 10],
-            "min_samples_leaf": [1, 2, 4],
-            "bootstrap": [True, False]
-        }
+        if _CUML_AVAILABLE:
+            self.model = _cuRFR()
+            self.param_dist = {
+                "n_estimators": np.linspace(start=50, stop=500, num=10).astype(int),
+                "max_features": [1.0, 'sqrt'],
+                # cuML uses -1 for unlimited depth (sklearn uses None)
+                "max_depth": list(np.linspace(10, 110, num=11).astype(int)) + [-1],
+                "min_samples_split": [2, 5, 10],
+                "min_samples_leaf": [1, 2, 4],
+                "bootstrap": [True, False],
+            }
+            print(" - RandomForest: using cuML GPU backend")
+        else:
+            self.model = RandomForestRegressor(n_jobs=1)
+            self.param_dist = {
+                "n_estimators": np.linspace(start=50, stop=500, num=10).astype(int),
+                "max_features": [1.0, 'sqrt'],
+                "max_depth": list(np.linspace(10, 110, num=11).astype(int)) + [None],
+                "min_samples_split": [2, 5, 10],
+                "min_samples_leaf": [1, 2, 4],
+                "bootstrap": [True, False],
+            }
         self.scaler = None
+
+    def fit(self, X, y):
+        X = self.preprocess(X)
+        X = self.impute(X)
+        if _CUML_AVAILABLE:
+            # cuML requires float32; it manages its own GPU parallelism
+            X = X.astype(np.float32)
+            y = np.asarray(y, dtype=np.float32)
+        rs = RandomizedSearchCV(
+            estimator=self.model,
+            param_distributions=self.param_dist,
+            n_iter=self.n_iter,
+            cv=self.cv,
+            scoring="neg_mean_squared_error",
+            n_jobs=1 if _CUML_AVAILABLE else self.inner_n_jobs,
+        )
+        rs.fit(X, y)
+        self.model = rs.best_estimator_
+        self.predictors = X.columns.tolist()
+
+    def predict(self, X):
+        X = self.preprocess(X)
+        dropped = getattr(self, '_dropped_nan_cols', None)
+        if dropped:
+            X = X.drop(columns=[c for c in dropped if c in X.columns])
+        if self.imputer is not None:
+            X = pd.DataFrame(self.imputer.transform(X), index=X.index, columns=X.columns)
+        if _CUML_AVAILABLE:
+            X = X.astype(np.float32)
+        return self.model.predict(X)
 
 
 class XGBoost(BaseModel):
@@ -272,21 +321,22 @@ class XGBoost(BaseModel):
         X = self.impute(X)
         if _XGB_GPU_PARAMS:
             try:
-                self._run_search(X, y, XGBRegressor(**_XGB_GPU_PARAMS), self.param_dist)
+                self._run_search(X, y, XGBRegressor(**_XGB_GPU_PARAMS), self.param_dist, use_gpu=True)
                 return
             except Exception as e:
                 print(f" - XGBoost GPU failed ({type(e).__name__}: {e}), retrying on CPU.")
         cpu_dist = dict(self.param_dist, n_jobs=[-1])
-        self._run_search(X, y, XGBRegressor(n_jobs=-1), cpu_dist)
+        self._run_search(X, y, XGBRegressor(n_jobs=-1), cpu_dist, use_gpu=False)
 
-    def _run_search(self, X, y, estimator, param_dist):
+    def _run_search(self, X, y, estimator, param_dist, use_gpu=False):
         rs = RandomizedSearchCV(
             estimator=estimator,
             param_distributions=param_dist,
             n_iter=self.n_iter,
             cv=self.cv,
             scoring="neg_mean_squared_error",
-            n_jobs=self.inner_n_jobs,
+            # GPU estimator manages its own parallelism; outer joblib would compete for VRAM
+            n_jobs=1 if use_gpu else self.inner_n_jobs,
         )
         rs.fit(X, y)
         self.model = rs.best_estimator_

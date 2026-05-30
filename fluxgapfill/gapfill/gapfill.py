@@ -187,6 +187,11 @@ def gapfill_site_model_predictor(site, model, predictor, distribution, site_dir)
         how='left'
     )
 
+    if 'year' not in gap_df.columns:
+        gap_df['year'] = pd.to_datetime(
+            gap_df['TIMESTAMP_END'], format='%Y%m%d%H%M'
+        ).dt.year
+
     # Add in observed values to FCH4_F, FCH4_F{1-N}
     fch4_columns = [f'FCH4_F{i+1}' for i in range(num_models)]
     observed_rows = gap_df['FCH4_F'].isna()
