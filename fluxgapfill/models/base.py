@@ -43,6 +43,12 @@ class BaseModel(object):
 
     def impute(self, X):
         """Impute missing predictors."""
+        # Columns that are entirely NaN cannot be imputed; drop and remember them.
+        all_nan_cols = X.columns[X.isna().all()].tolist()
+        self._dropped_nan_cols = all_nan_cols
+        if all_nan_cols:
+            X = X.drop(columns=all_nan_cols)
+
         if X.isna().any().any():
             self.imputer = SimpleImputer(missing_values=np.nan, strategy='mean')
             X = pd.DataFrame(
@@ -76,6 +82,10 @@ class BaseModel(object):
 
     def predict(self, X):
         X = self.preprocess(X)
+        # Mirror the all-NaN column drops applied during fit.
+        dropped = getattr(self, '_dropped_nan_cols', None)
+        if dropped:
+            X = X.drop(columns=[c for c in dropped if c in X.columns])
         if self.imputer is not None:
             X = pd.DataFrame(
                 self.imputer.transform(X), index=X.index, columns=X.columns
