@@ -4,7 +4,7 @@ import pandas as pd
 from pathlib import Path
 from sklearn.model_selection import train_test_split
 import os
-from joblib import Parallel, delayed
+from sklearn.utils.parallel import Parallel, delayed
 
 from .load import load_raw_data, load_test_data
 from .artificial import learn_gap_dist, sample_artificial_gaps

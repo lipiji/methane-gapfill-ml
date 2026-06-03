@@ -4,7 +4,7 @@ from tqdm import tqdm
 from scipy.stats import geom
 from itertools import product
 from sklearn.neighbors import KernelDensity
-from joblib import Parallel, delayed
+from sklearn.utils.parallel import Parallel, delayed
 
 from .distances import distances
 
