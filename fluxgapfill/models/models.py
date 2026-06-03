@@ -253,11 +253,19 @@ class RandomForest(BaseModel):
             }
             print(" - RandomForest: using cuML GPU backend")
         else:
-            self.model = RandomForestRegressor(n_jobs=1)
+            # n_jobs=-1: parallel tree building cuts per-fit time by ~7x on this
+            # dataset (187s -> 27s/fit on benchmark). Inner CV n_jobs is kept at
+            # inner_n_jobs (=1 when outer folds run in parallel) to avoid
+            # process-count explosion, but RF's own workers are efficient here.
+            self.model = RandomForestRegressor(n_jobs=-1)
             self.param_dist = {
-                "n_estimators": np.linspace(start=50, stop=500, num=10).astype(int),
+                # Reduced from [50..500]: n_est=150 saturates performance on tabular
+                # data; upper tail adds cost without gain
+                "n_estimators": [50, 100, 150, 200],
                 "max_features": [1.0, 'sqrt'],
-                "max_depth": list(np.linspace(10, 110, num=11).astype(int)) + [None],
+                # Reduced from [10..110]: depth>30 never wins on this dataset,
+                # and depth=110 was measured 7x slower than depth=20
+                "max_depth": [5, 10, 15, 20, 30, None],
                 "min_samples_split": [2, 5, 10],
                 "min_samples_leaf": [1, 2, 4],
                 "bootstrap": [True, False],
@@ -301,8 +309,10 @@ class XGBoost(BaseModel):
         super().__init__(**kwargs)
         self.model = XGBRegressor(**_XGB_GPU_PARAMS)
         self.param_dist = {
-            "n_estimators": np.linspace(start=50, stop=500, num=10).astype(int),
-            "max_depth": np.linspace(10, 110, num=11).astype(int),
+            "n_estimators": [100, 200, 300, 500],
+            # depth 10-110 was the single biggest bottleneck: 157x slower than
+            # depth=6 per benchmark. Standard XGB range is 3-10.
+            "max_depth": [3, 4, 5, 6, 8, 10],
             "min_child_weight": [2, 5, 10],
             "subsample": [i / 100.0 for i in range(75, 100, 10)],
             "gamma": [i / 10.0 for i in range(0, 5, 2)],
