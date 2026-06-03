@@ -352,6 +352,20 @@ class XGBoost(BaseModel):
         self.model = rs.best_estimator_
         self.predictors = X.columns.tolist()
 
+    def predict(self, X):
+        X = self.preprocess(X)
+        dropped = getattr(self, '_dropped_nan_cols', None)
+        if dropped:
+            X = X.drop(columns=[c for c in dropped if c in X.columns])
+        if self.imputer is not None:
+            X = pd.DataFrame(self.imputer.transform(X), index=X.index, columns=X.columns)
+        if _XGB_GPU_PARAMS:
+            import xgboost as xgb
+            device = _XGB_GPU_PARAMS.get('device', 'cuda')
+            dmat = xgb.DMatrix(X, device=device)
+            return self.model.get_booster().predict(dmat)
+        return self.model.predict(X)
+
 
 def get_model_class(model):
     model_dict = {
