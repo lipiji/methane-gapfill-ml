@@ -5,7 +5,7 @@ import pickle as pkl
 from tqdm import tqdm
 from pathlib import Path
 from collections import defaultdict
-from joblib import Parallel, delayed
+from sklearn.utils.parallel import Parallel, delayed
 
 from fluxgapfill.models import get_model_class
 from fluxgapfill.predictors import (
