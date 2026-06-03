@@ -149,7 +149,7 @@ def preprocess(
         n_grid=10,
         n_mc=50,
         eval_frac=0.1,
-        n_train=10,
+        n_train=5,
         seed=1000,
         n_jobs=1,
         overwrite=False,
