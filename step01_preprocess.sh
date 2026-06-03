@@ -7,7 +7,7 @@ echo "[step01] Preprocessing 17 sites..."
 python -m fluxgapfill.main preprocess \
   --data_dir data \
   --sites "$SITES" \
-  --n_train 10 \
+  --n_train 5 \
   --eval_frac 0.1 \
   --n_mc 100
 
