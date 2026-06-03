@@ -362,8 +362,13 @@ class XGBoost(BaseModel):
         if _XGB_GPU_PARAMS:
             import xgboost as xgb
             device = _XGB_GPU_PARAMS.get('device', 'cuda')
-            dmat = xgb.DMatrix(X, device=device)
-            return self.model.get_booster().predict(dmat)
+            # DMatrix(device=) requires XGBoost >= 2.0 and a build that exposes
+            # the kwarg; fall back to sklearn predict on older builds.
+            try:
+                dmat = xgb.DMatrix(X, device=device)
+                return self.model.get_booster().predict(dmat)
+            except TypeError:
+                pass
         return self.model.predict(X)
 
 
