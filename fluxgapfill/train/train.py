@@ -20,7 +20,8 @@ def _train_one_fold(i, train_set, valid_set, ModelClass, predictor_subset,
                     overwrite_existing_models, inner_n_jobs):
     """Train and evaluate a single fold. Called in parallel."""
     model_path = model_dir / f"model{i+1}.pkl"
-    if model_path.exists() and not overwrite_existing_models:
+    already_trained = model_path.exists() and not overwrite_existing_models
+    if already_trained:
         with model_path.open("rb") as f:
             model_obj = pkl.load(f)
     else:
@@ -28,12 +29,12 @@ def _train_one_fold(i, train_set, valid_set, ModelClass, predictor_subset,
                                cv=inner_cv, n_iter=n_iter,
                                inner_n_jobs=inner_n_jobs)
         model_obj.fit(train_set, train_set['FCH4'])
+        model_obj.save(model_path)
 
     fold_scores = {}
     for metric in log_metrics:
         fold_scores[metric] = model_obj.evaluate(valid_set, valid_set['FCH4'], metric)
 
-    model_obj.save(model_path)
     return fold_scores
 
 
@@ -160,7 +161,26 @@ def train(
                     (model_dir / f"model{i+1}.pkl").exists()
                     for i in range(n_train)
                 )
-                if not overwrite_existing_models and scores_path.exists() and all_folds_exist:
+                if not overwrite_existing_models and all_folds_exist:
+                    if not scores_path.exists():
+                        # All pkl files present but csv missing (e.g. prior crash
+                        # after folds finished). Recompute scores from saved models
+                        # without retraining.
+                        print(f"Model training...\n" +
+                              f" - site: {site}\n" +
+                              f" - model: {model}\n" +
+                              f" - predictors: {predictor_subset_name}\n" +
+                              f" - All folds on disk, rebuilding training_results.csv...\n")
+                        scores = defaultdict(list)
+                        for i, (_, valid_set) in enumerate(zip(train_sets, valid_sets)):
+                            model_path = model_dir / f"model{i+1}.pkl"
+                            with model_path.open("rb") as f:
+                                model_obj = pkl.load(f)
+                            for metric in log_metrics:
+                                scores[metric].append(
+                                    model_obj.evaluate(valid_set, valid_set['FCH4'], metric)
+                                )
+                        pd.DataFrame(scores).to_csv(scores_path, index=False)
                     print(f"Model training...\n" +
                           f" - site: {site}\n" +
                           f" - model: {model}\n" +
