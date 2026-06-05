@@ -73,13 +73,35 @@ def _preprocess_site(
     gap_set = site_data[gap_indices]
 
     if split_method == 'artificial':
-        artificial_gap_dist = learn_gap_dist(
-            flux_data=site_data.FCH4.values,
-            dist=dist,
-            n_grid=n_grid,
-            n_mc=n_mc,
-            seed=seed
-        )
+        # Cache the PMF so re-runs that only change n_train skip learn_gap_dist.
+        # Cache is invalidated when dist/n_grid/n_mc/seed change.
+        gap_dist_cache = site_data_dir / "gap_dist.npy"
+        gap_dist_args_cache = site_data_dir / "gap_dist_args.json"
+        gap_dist_keys = {'dist': dist, 'n_grid': n_grid, 'n_mc': n_mc, 'seed': seed}
+
+        cached_valid = False
+        if not overwrite and gap_dist_cache.exists() and gap_dist_args_cache.exists():
+            try:
+                with gap_dist_args_cache.open() as f:
+                    cached_args = json.load(f)
+                cached_valid = cached_args == gap_dist_keys
+            except (json.JSONDecodeError, OSError):
+                pass
+
+        if cached_valid:
+            print(" - Loading cached artificial gap distribution.")
+            artificial_gap_dist = np.load(gap_dist_cache)
+        else:
+            artificial_gap_dist = learn_gap_dist(
+                flux_data=site_data.FCH4.values,
+                dist=dist,
+                n_grid=n_grid,
+                n_mc=n_mc,
+                seed=seed
+            )
+            np.save(gap_dist_cache, artificial_gap_dist)
+            with gap_dist_args_cache.open('w') as f:
+                json.dump(gap_dist_keys, f)
 
         test_flux = sample_artificial_gaps(
             flux_data=site_data.FCH4.values,
