@@ -14,6 +14,7 @@ python -m fluxgapfill.main train \
   --predictors_paths "$PREDICTORS" \
   --n_iter 10 \
   --inner_cv 3 \
-  --n_jobs -1
+  --n_jobs -1 \
+  --overwrite_existing_models True
 
 echo "[step02] Done."
