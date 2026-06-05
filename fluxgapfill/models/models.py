@@ -179,8 +179,8 @@ class Lasso(BaseModel):
         self.model = LassoCV(
             eps=0.001,
             alphas=100,
-            max_iter=10000,
-            tol=1e-4,
+            max_iter=100000,
+            tol=1e-3,
             cv=self.cv
         )
         self.scaler = StandardScaler()
