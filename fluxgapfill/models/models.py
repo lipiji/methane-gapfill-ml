@@ -23,6 +23,7 @@ except ImportError:
     _CUML_AVAILABLE = False
 
 from .base import BaseModel
+from .transformer import FluxBERT
 
 
 # ---------------------------------------------------------------------------
@@ -377,6 +378,7 @@ def get_model_class(model):
         "lasso": Lasso,
         "ann": ANN,
         "rf": RandomForest,
-        "xgb": XGBoost
+        "xgb": XGBoost,
+        "bert": FluxBERT,
     }
     return model_dict[model]
