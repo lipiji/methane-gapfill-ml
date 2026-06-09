@@ -9,6 +9,7 @@ python -m fluxgapfill.main preprocess \
   --sites "$SITES" \
   --n_train 5 \
   --eval_frac 0.1 \
-  --n_mc 100
+  --n_mc 100 \
+  --overwrite True
 
 echo "[step01] Done."
