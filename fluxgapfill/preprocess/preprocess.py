@@ -80,7 +80,7 @@ def _preprocess_site(
         gap_dist_keys = {'dist': dist, 'n_grid': n_grid, 'n_mc': n_mc, 'seed': seed}
 
         cached_valid = False
-        if not overwrite and gap_dist_cache.exists() and gap_dist_args_cache.exists():
+        if gap_dist_cache.exists() and gap_dist_args_cache.exists():
             try:
                 with gap_dist_args_cache.open() as f:
                     cached_args = json.load(f)
