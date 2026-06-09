@@ -151,6 +151,14 @@ def _preprocess_site(
     for i, (train_set, valid_set) in enumerate(train_valid_pairs):
         train_set.to_csv(train_data_dir / f"train{i+1}.csv", index=False)
         valid_set.to_csv(train_data_dir / f"valid{i+1}.csv", index=False)
+    # Remove stale fold files from a previous run with larger n_train
+    for stale_idx in range(n_train + 1, n_train + 50):
+        for prefix in ("train", "valid"):
+            stale = train_data_dir / f"{prefix}{stale_idx}.csv"
+            if stale.exists():
+                stale.unlink()
+            else:
+                break
     test_set.to_csv(site_data_dir / "test.csv", index=False)
     gap_set.to_csv(site_data_dir / "gap.csv", index=False)
 

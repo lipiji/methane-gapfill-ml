@@ -109,8 +109,15 @@ def train(
             raise ValueError(f"You must run preprocessing on site {site}" +
                              "before training.")
 
-        # Load the training and validation sets
-        n_train = len(list(train_dir.glob("train*.csv")))
+        # Load the training and validation sets.
+        # Read n_train from args.json (ground truth) rather than globbing, so
+        # stale fold files from a prior run with larger n_train are ignored.
+        site_args_path = site_data_dir / "args.json"
+        if site_args_path.exists():
+            with site_args_path.open() as f:
+                n_train = json.load(f).get('n_train', 0)
+        if not n_train:
+            n_train = len(list(train_dir.glob("train*.csv")))
         train_sets = [
             pd.read_csv(train_dir / f"train{i+1}.csv")
             for i in range(n_train)
