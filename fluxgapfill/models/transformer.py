@@ -467,8 +467,10 @@ class FluxBERT(BaseModel):
         """
         import torch
 
-        Xt = torch.tensor(X_win, device=self._device)  # (n, T, F)
-        yt = torch.tensor(y_win, device=self._device)  # (n, T)
+        # Keep data on CPU; transfer one batch at a time to avoid pinning the
+        # full training set on GPU (critical when folds run in parallel).
+        Xt = torch.from_numpy(np.ascontiguousarray(X_win))  # (n, T, F) CPU
+        yt = torch.from_numpy(np.ascontiguousarray(y_win))  # (n, T)   CPU
         n  = len(Xt)
         T  = X_win.shape[1]
 
@@ -478,11 +480,11 @@ class FluxBERT(BaseModel):
         rng = np.random.default_rng(42)
         self.bert_.train()
         for _ in range(self.pretrain_epochs):
-            perm = torch.randperm(n, device=self._device)
+            perm = torch.randperm(n)                          # CPU permutation
             for start in range(0, n, self.batch_size):
-                batch_perm = perm[start: start + self.batch_size]
-                bx = Xt[batch_perm]  # (B, T, F)
-                by = yt[batch_perm]  # (B, T)
+                batch_idx = perm[start: start + self.batch_size]
+                bx = Xt[batch_idx].to(self._device)           # H2D per batch
+                by = yt[batch_idx].to(self._device)
                 B  = bx.shape[0]
 
                 # Sample consecutive gap masks — realistic gap structure
@@ -518,11 +520,12 @@ class FluxBERT(BaseModel):
         """
         import torch
 
-        # Pin all data to device once for fast random access
-        Xtr  = torch.tensor(X_win,     device=self._device)
-        ytr  = torch.tensor(y_win,     device=self._device)
-        Xval = torch.tensor(X_win_val, device=self._device)
-        yval = torch.tensor(y_win_val, device=self._device)
+        # Keep data on CPU; transfer one batch at a time to avoid pinning the
+        # full dataset on GPU (critical when folds run in parallel).
+        Xtr  = torch.from_numpy(np.ascontiguousarray(X_win))      # CPU
+        ytr  = torch.from_numpy(np.ascontiguousarray(y_win))      # CPU
+        Xval = torch.from_numpy(np.ascontiguousarray(X_win_val))  # CPU
+        yval = torch.from_numpy(np.ascontiguousarray(y_win_val))  # CPU
 
         n_tr = len(Xtr)
         opt  = optim.AdamW(self.bert_.parameters(), lr=self.lr, weight_decay=0.01)
@@ -534,25 +537,26 @@ class FluxBERT(BaseModel):
 
         for _ in range(self.finetune_epochs):
             self.bert_.train()
-            perm = torch.randperm(n_tr, device=self._device)
+            perm = torch.randperm(n_tr)                           # CPU permutation
             for start in range(0, n_tr, self.batch_size):
                 idx  = perm[start: start + self.batch_size]
-                bx, by = Xtr[idx], ytr[idx]
-                pred = self.bert_(bx)                       # (B, T)
+                bx = Xtr[idx].to(self._device)                    # H2D per batch
+                by = ytr[idx].to(self._device)
+                pred = self.bert_(bx)                              # (B, T)
                 loss = nn.functional.mse_loss(pred, by)
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(self.bert_.parameters(), 1.0)
                 opt.step()
 
-            # Batched validation to avoid OOM on large val sets
+            # Batched validation — each batch H2D on demand
             self.bert_.eval()
             val_sq_sum = 0.0
             val_count  = 0
             with torch.no_grad():
                 for vs in range(0, len(Xval), self.batch_size):
-                    vx = Xval[vs: vs + self.batch_size]
-                    vy = yval[vs: vs + self.batch_size]
+                    vx = Xval[vs: vs + self.batch_size].to(self._device)
+                    vy = yval[vs: vs + self.batch_size].to(self._device)
                     diff = self.bert_(vx) - vy
                     val_sq_sum += (diff * diff).sum().item()
                     val_count  += diff.numel()
