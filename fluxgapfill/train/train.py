@@ -17,7 +17,8 @@ from fluxgapfill.predictors import (
 
 def _train_one_fold(i, train_set, valid_set, ModelClass, predictor_subset,
                     inner_cv, n_iter, log_metrics, model_dir,
-                    overwrite_existing_models, inner_n_jobs):
+                    overwrite_existing_models, inner_n_jobs,
+                    sampling_pmf=None):
     """Train and evaluate a single fold. Called in parallel."""
     model_path = model_dir / f"model{i+1}.pkl"
     already_trained = model_path.exists() and not overwrite_existing_models
@@ -28,7 +29,11 @@ def _train_one_fold(i, train_set, valid_set, ModelClass, predictor_subset,
         model_obj = ModelClass(predictor_subset=predictor_subset,
                                cv=inner_cv, n_iter=n_iter,
                                inner_n_jobs=inner_n_jobs)
-        model_obj.fit(train_set, train_set['FCH4'])
+        # Pass sampling_pmf only to FluxBERT (other models don't accept it)
+        fit_kwargs = {}
+        if sampling_pmf is not None and ModelClass.__name__ == 'FluxBERT':
+            fit_kwargs['sampling_pmf'] = sampling_pmf
+        model_obj.fit(train_set, train_set['FCH4'], **fit_kwargs)
         model_obj.save(model_path)
 
     fold_scores = {}
@@ -117,6 +122,11 @@ def train(
 
         save_dir = site_data_dir / "models"
         save_dir.mkdir(exist_ok=True)
+
+        # Load site-specific gap-length PMF for FluxBERT pretraining masking.
+        # Written by preprocess as gap_dist.npy; None triggers a geometric fallback.
+        gap_dist_path = site_data_dir / "gap_dist.npy"
+        sampling_pmf = np.load(gap_dist_path) if gap_dist_path.exists() else None
 
         for model in models:
             ModelClass = get_model_class(model)
@@ -207,7 +217,8 @@ def train(
                     delayed(_train_one_fold)(
                         i, train_set, valid_set, ModelClass, predictor_subset,
                         inner_cv, n_iter, log_metrics, model_dir,
-                        overwrite_existing_models, inner_n_jobs
+                        overwrite_existing_models, inner_n_jobs,
+                        sampling_pmf=sampling_pmf
                     )
                     for i, (train_set, valid_set) in enumerate(zip(train_sets, valid_sets))
                 )

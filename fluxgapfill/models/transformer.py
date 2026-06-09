@@ -9,11 +9,14 @@ BERT pretraining is a natural fit for gap-filling:
 
 This module implements a temporal Transformer encoder with two phases:
 
-  1. Pretraining (self-supervised MLM analogue):
-     Randomly masks positions in the meteorological feature sequence;
-     the model learns to reconstruct them from bidirectional context.
-     This forces it to learn diurnal cycles, cross-feature correlations,
-     and seasonal structure before seeing any FCH4 labels.
+  1. Pretraining (self-supervised gap-filling warm-up):
+     Artificially gaps positions in the FCH4 target sequence using
+     consecutive-run masks drawn from the site-specific gap-length
+     distribution (the same PMF used in preprocess/artificial.py).
+     The model predicts FCH4 at those positions from the surrounding
+     met-feature context — exactly the downstream gap-filling task.
+     This forces the encoder to learn diurnal cycles, cross-feature
+     correlations, and seasonal structure before the supervised phase.
 
   2. Fine-tuning (supervised):
      Predicts FCH4 at every position in a temporal context window,
@@ -110,6 +113,52 @@ def _build_y_windows(y: np.ndarray, seq_len: int) -> np.ndarray:
     return windows.copy()
 
 
+def _sample_gap_mask(
+    n_timesteps: int,
+    sampling_pmf: np.ndarray,
+    mask_frac: float,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """
+    Sample a boolean mask with consecutive gap runs drawn from sampling_pmf.
+
+    Returns a (n_timesteps,) bool array where True marks positions to be
+    treated as gaps.  Gap lengths are drawn i.i.d. from sampling_pmf (same
+    logic as sample_artificial_gaps in preprocess/artificial.py) so the
+    masked distribution matches the site-specific empirical gap structure.
+
+    Parameters
+    ----------
+    n_timesteps  : sequence length T
+    sampling_pmf : PMF over gap lengths (index = length, index 0 = prob 0)
+    mask_frac    : target fraction of positions to mask
+    rng          : numpy Generator for reproducibility
+    """
+    mask = np.zeros(n_timesteps, dtype=bool)
+    n_to_mask = max(1, int(n_timesteps * mask_frac))
+    available = np.ones(n_timesteps, dtype=bool)
+    n_masked = 0
+
+    for _ in range(n_timesteps * 4):
+        if n_masked >= n_to_mask:
+            break
+        avail_idx = np.where(available)[0]
+        if len(avail_idx) == 0:
+            break
+        start    = int(rng.choice(avail_idx))
+        gap_len  = int(rng.choice(len(sampling_pmf), p=sampling_pmf))
+        if gap_len == 0:
+            continue
+        end = min(start + gap_len, n_timesteps)
+        if not np.all(available[start:end]):
+            continue
+        mask[start:end] = True
+        available[start:end] = False
+        n_masked += end - start
+
+    return mask
+
+
 # ---------------------------------------------------------------------------
 # PyTorch module
 # ---------------------------------------------------------------------------
@@ -137,12 +186,9 @@ class _FluxBERTModule(nn.Module):
     """
     Bidirectional Transformer encoder for temporal flux sequences.
 
-    Two forward modes
-    -----------------
-    pretrain_forward(x, bool_mask)
-        Reconstructs input features at masked positions.
-    forward(x)
-        Predicts FCH4 at every temporal position.
+    forward(x) predicts FCH4 at every temporal position.
+    Pretraining uses the same forward pass; the caller selects which
+    positions contribute to the loss (positions masked by gap patterns).
     """
 
     def __init__(
@@ -158,11 +204,6 @@ class _FluxBERTModule(nn.Module):
         super().__init__()
         self.seq_len = seq_len
 
-        # Learnable [MASK] token – replaces masked feature vectors during pretraining.
-        # Initialised with small noise so it is distinguishable from the
-        # standardised data mean (which is 0).
-        self.mask_token = nn.Parameter(torch.randn(1, 1, n_features) * 0.02)
-
         # Feature embedding: n_features → d_model
         self.input_proj = nn.Sequential(
             nn.Linear(n_features, d_model),
@@ -170,7 +211,7 @@ class _FluxBERTModule(nn.Module):
         )
         self.pos_enc = _SinusoidalPE(d_model, max_len=seq_len + 8)
 
-        # Transformer encoder
+        # Fully bidirectional encoder — no src_mask, all positions attend to all
         enc_layer = nn.TransformerEncoderLayer(
             d_model=d_model,
             nhead=nhead,
@@ -184,14 +225,7 @@ class _FluxBERTModule(nn.Module):
             norm=nn.LayerNorm(d_model),
         )
 
-        # Pretraining head: reconstruct input features
-        self.pretrain_head = nn.Sequential(
-            nn.Linear(d_model, dim_feedforward),
-            nn.GELU(),
-            nn.Linear(dim_feedforward, n_features),
-        )
-
-        # Prediction head: regress FCH4 at each position
+        # FCH4 regression head — shared by both pretrain and fine-tune phases
         self.pred_head = nn.Sequential(
             nn.Linear(d_model, d_model // 2),
             nn.GELU(),
@@ -214,21 +248,6 @@ class _FluxBERTModule(nn.Module):
         h = self.pos_enc(h)
         return self.encoder(h)
 
-    def pretrain_forward(
-        self,
-        x: 'torch.Tensor',
-        bool_mask: 'torch.Tensor',
-    ) -> 'torch.Tensor':
-        """
-        x         : (B, T, F)
-        bool_mask : (B, T) – True at positions to be reconstructed
-        Returns     (B, T, F) reconstructed features
-        """
-        m = bool_mask.unsqueeze(-1).float()           # (B, T, 1)
-        x_in = x * (1.0 - m) + self.mask_token * m   # inject mask token
-        h = self._encode(x_in)
-        return self.pretrain_head(h)
-
     def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
         """
         x : (B, T, F)
@@ -250,9 +269,11 @@ class FluxBERT(BaseModel):
       • Uses a sliding temporal window (default 48 steps = 1 day) so each
         prediction is informed by surrounding meteorological context.
       • Bidirectional attention: past AND future observations contribute equally.
-      • Optional self-supervised pretraining on masked feature reconstruction
-        mirrors BERT's MLM objective and improves representations, especially
-        on sites with limited labelled FCH4 data.
+      • Optional self-supervised pretraining: artificially masks FCH4 positions
+        using consecutive-run patterns from the site-specific gap-length PMF
+        (same distribution used in preprocessing), then trains the same
+        prediction head to fill those gaps — a direct warm-up for the
+        gap-filling task before supervised fine-tuning.
       • No RandomizedSearchCV loop; hyperparameters are fixed but can be tuned
         by the caller.
 
@@ -271,7 +292,7 @@ class FluxBERT(BaseModel):
     dim_feedforward : int
         Inner width of the feed-forward sub-layer.
     pretrain_epochs : int
-        Epochs for self-supervised masked-feature pretraining (0 to skip).
+        Epochs for gap-prediction warm-up (0 to skip).
     finetune_epochs : int
         Maximum epochs for supervised FCH4 fine-tuning.
     pretrain_mask_ratio : float
@@ -341,7 +362,7 @@ class FluxBERT(BaseModel):
     # Training
     # ------------------------------------------------------------------
 
-    def fit(self, X, y):
+    def fit(self, X, y, sampling_pmf=None):
         """
         Train FluxBERT.
 
@@ -350,12 +371,31 @@ class FluxBERT(BaseModel):
         1. Shared preprocessing (temporal features, wind encoding, imputation).
         2. Drop NaN target rows (defensive; training CSVs should be gap-free).
         3. StandardScaler + target normalisation.
-        4. Split train/val BEFORE windowing to prevent context-window leakage.
-        5. Build centred sliding windows for each split.
-        6. (Optional) Self-supervised masked-feature pretraining on train split.
-        7. Supervised FCH4 fine-tuning with batched validation + early stopping.
+        4. Build default geometric gap PMF if sampling_pmf not provided.
+        5. Split train/val BEFORE windowing to prevent context-window leakage.
+        6. Build centred sliding windows for each split.
+        7. (Optional) Pretraining: predict FCH4 at consecutive-run gap positions
+           drawn from sampling_pmf — warm-up for the downstream task.
+        8. Supervised FCH4 fine-tuning with batched validation + early stopping.
+
+        Parameters
+        ----------
+        sampling_pmf : np.ndarray or None
+            Site-specific gap-length PMF from preprocess/artificial.py
+            (loaded from gap_dist.npy by train.py).  When None, falls back
+            to a geometric distribution (p=0.3, max gap=96 steps).
         """
         import torch
+
+        # Build default gap-length distribution if not provided by train.py.
+        # Geometric(p=0.3) gives mean gap ≈ 3 steps; support up to 2 days.
+        if sampling_pmf is None:
+            max_gap = min(96, self.seq_len * 2)
+            p = 0.3
+            k = np.arange(max_gap + 1)
+            default_pmf = np.zeros(max_gap + 1, dtype=np.float64)
+            default_pmf[1:] = (1.0 - p) ** (k[1:] - 1) * p
+            sampling_pmf = default_pmf / default_pmf.sum()
 
         X = self.preprocess(X)
         X = self.impute(X)                      # sets self.imputer, self._dropped_nan_cols
@@ -404,37 +444,59 @@ class FluxBERT(BaseModel):
         ).to(self._device)
 
         if self.do_pretrain and self.pretrain_epochs > 0:
-            self._run_pretrain(X_win_tr)            # train split only
+            self._run_pretrain(X_win_tr, y_win_tr, sampling_pmf)
 
         self._run_finetune(X_win_tr, y_win_tr, X_win_val, y_win_val)
         return self
 
-    def _run_pretrain(self, X_win: np.ndarray):
+    def _run_pretrain(
+        self,
+        X_win: np.ndarray,
+        y_win: np.ndarray,
+        sampling_pmf: np.ndarray,
+    ):
         """
-        Self-supervised masked-feature reconstruction.
+        Warm-up phase: predict FCH4 at positions masked with consecutive gap
+        runs drawn from sampling_pmf (the site-specific gap-length distribution
+        from preprocess/artificial.py).
 
-        Randomly masks pretrain_mask_ratio of temporal positions; the
-        Transformer must reconstruct the original features at those positions
-        from the unmasked context.  Analogous to BERT's MLM objective.
+        Uses the same pred_head as fine-tuning — no separate pretrain head.
+        The model sees all met features at all positions (fully observed);
+        "masking" only governs which positions contribute to the MSE loss.
+        This directly trains the gap-filling capability before supervised fine-tuning.
         """
         import torch
 
-        # Pin all data to device once — avoids per-batch transfer overhead on CPU
-        Xt  = torch.tensor(X_win, device=self._device)
-        n   = len(Xt)
-        opt  = optim.AdamW(self.bert_.parameters(), lr=self.lr, weight_decay=0.01)
+        Xt = torch.tensor(X_win, device=self._device)  # (n, T, F)
+        yt = torch.tensor(y_win, device=self._device)  # (n, T)
+        n  = len(Xt)
+        T  = X_win.shape[1]
+
+        opt   = optim.AdamW(self.bert_.parameters(), lr=self.lr, weight_decay=0.01)
         sched = optim.lr_scheduler.CosineAnnealingLR(opt, T_max=self.pretrain_epochs)
 
+        rng = np.random.default_rng(42)
         self.bert_.train()
         for _ in range(self.pretrain_epochs):
             perm = torch.randperm(n, device=self._device)
             for start in range(0, n, self.batch_size):
-                bx   = Xt[perm[start: start + self.batch_size]]
-                mask = torch.rand(bx.shape[:2], device=self._device) < self.pretrain_mask_ratio
-                recon = self.bert_.pretrain_forward(bx, mask)
+                batch_perm = perm[start: start + self.batch_size]
+                bx = Xt[batch_perm]  # (B, T, F)
+                by = yt[batch_perm]  # (B, T)
+                B  = bx.shape[0]
 
-                m_exp = mask.unsqueeze(-1).expand_as(recon)
-                loss  = nn.functional.mse_loss(recon[m_exp], bx[m_exp])
+                # Sample consecutive gap masks — realistic gap structure
+                masks = np.stack([
+                    _sample_gap_mask(T, sampling_pmf, self.pretrain_mask_ratio, rng)
+                    for _ in range(B)
+                ])  # (B, T) bool
+                mask_t = torch.from_numpy(masks).to(self._device)
+
+                if not mask_t.any():
+                    continue
+
+                pred = self.bert_(bx)                          # (B, T)
+                loss = nn.functional.mse_loss(pred[mask_t], by[mask_t])
 
                 opt.zero_grad()
                 loss.backward()
