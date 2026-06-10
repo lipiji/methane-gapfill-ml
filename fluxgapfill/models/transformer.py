@@ -622,11 +622,14 @@ class FluxBERT(BaseModel):
         X_win = _build_windows(X_arr, self.seq_len)   # (n, T, F)
         center = self.seq_len // 2
 
-        # Migrate model to current device (handles GPU→CPU on reload)
-        device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-        if device != self._device:
-            self.bert_ = self.bert_.to(device)
-            self._device = device
+        # Migrate model to current device.  Check actual parameter device
+        # rather than self._device: __getstate__ calls bert_.cpu() in-place
+        # (even with deepcopy guard), so detect truth from the model itself.
+        target = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        actual = next(self.bert_.parameters()).device
+        if actual != target:
+            self.bert_ = self.bert_.to(target)
+        self._device = target
 
         self.bert_.eval()
         preds = []
@@ -644,9 +647,12 @@ class FluxBERT(BaseModel):
 
     def __getstate__(self):
         """Move model to CPU before pickling so it loads on any host."""
+        import copy
         state = self.__dict__.copy()
         if state.get('bert_') is not None:
-            state['bert_'] = state['bert_'].cpu()
+            # deepcopy first to avoid mutating self.bert_ in-place (cpu() is
+            # in-place on nn.Module, which would break predict() after save())
+            state['bert_'] = copy.deepcopy(state['bert_']).cpu()
         state['_device'] = None   # will be re-detected in predict()
         return state
 
