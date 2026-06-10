@@ -216,11 +216,17 @@ def train(
                       f" - model: {model}\n" +
                       f" - predictors: {','.join(predictor_subset_print)}")
 
+                # GPU-based models (FluxBERT) must run folds sequentially:
+                # parallel folds each claim GPU memory, multiplying VRAM usage
+                # by n_folds with no throughput benefit (GPU already parallelises
+                # internally).  CPU models keep the caller-specified n_jobs.
+                is_gpu_model = ModelClass.__name__ == 'FluxBERT'
+                fold_n_jobs = 1 if is_gpu_model else n_jobs
                 # When outer folds run in parallel, inner search uses 1 job to
                 # avoid CPU oversubscription (n_outer * n_inner >> n_cores).
-                inner_n_jobs = 1 if n_jobs != 1 else -1
-                print(f' - Training {len(train_sets)} folds (n_jobs={n_jobs})...')
-                fold_results = Parallel(n_jobs=n_jobs)(
+                inner_n_jobs = 1 if fold_n_jobs != 1 else -1
+                print(f' - Training {len(train_sets)} folds (n_jobs={fold_n_jobs})...')
+                fold_results = Parallel(n_jobs=fold_n_jobs)(
                     delayed(_train_one_fold)(
                         i, train_set, valid_set, ModelClass, predictor_subset,
                         inner_cv, n_iter, log_metrics, model_dir,

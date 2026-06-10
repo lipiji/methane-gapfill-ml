@@ -321,7 +321,7 @@ class FluxBERT(BaseModel):
         pretrain_epochs: int = 20,
         finetune_epochs: int = 60,
         pretrain_mask_ratio: float = 0.15,
-        batch_size: int = 512,
+        batch_size: int = 128,
         lr: float = 1e-3,
         do_pretrain: bool = True,
         patience: int = 10,
