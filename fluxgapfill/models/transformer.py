@@ -314,17 +314,17 @@ class FluxBERT(BaseModel):
         n_iter: int = 20,
         inner_n_jobs: int = 1,
         seq_len: int = 48,
-        d_model: int = 512,
-        nhead: int = 8,
-        num_layers: int = 6,
-        dim_feedforward: int = 2048,
-        pretrain_epochs: int = 20,
-        finetune_epochs: int = 60,
+        d_model: int = 64,
+        nhead: int = 4,
+        num_layers: int = 2,
+        dim_feedforward: int = 128,
+        pretrain_epochs: int = 30,
+        finetune_epochs: int = 200,
         pretrain_mask_ratio: float = 0.15,
         batch_size: int = 128,
-        lr: float = 1e-3,
+        lr: float = 3e-4,
         do_pretrain: bool = True,
-        patience: int = 10,
+        patience: int = 20,
     ):
         super().__init__(predictor_subset, cv, n_iter, inner_n_jobs)
 
@@ -529,13 +529,19 @@ class FluxBERT(BaseModel):
 
         n_tr = len(Xtr)
         opt  = optim.AdamW(self.bert_.parameters(), lr=self.lr, weight_decay=0.01)
-        sched = optim.lr_scheduler.ReduceLROnPlateau(opt, patience=5, factor=0.5)
+        # Linear warmup for 10% of epochs, then reduce on plateau.
+        # Warmup prevents mean-collapse at epoch 0 for small-data sites.
+        warmup_epochs = max(1, self.finetune_epochs // 10)
+        warmup_sched  = optim.lr_scheduler.LinearLR(
+            opt, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs
+        )
+        plateau_sched = optim.lr_scheduler.ReduceLROnPlateau(opt, patience=5, factor=0.5)
 
         best_val   = float('inf')
         best_state = None
         no_improve = 0
 
-        for _ in range(self.finetune_epochs):
+        for epoch in range(self.finetune_epochs):
             self.bert_.train()
             perm = torch.randperm(n_tr)                           # CPU permutation
             for start in range(0, n_tr, self.batch_size):
@@ -562,7 +568,10 @@ class FluxBERT(BaseModel):
                     val_count  += diff.numel()
             val_loss = val_sq_sum / val_count
 
-            sched.step(val_loss)
+            if epoch < warmup_epochs:
+                warmup_sched.step()
+            else:
+                plateau_sched.step(val_loss)
 
             if val_loss < best_val:
                 best_val   = val_loss
