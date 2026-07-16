@@ -1,32 +1,47 @@
 """
-FluxBERT: BERT-like Transformer model for flux gap-filling.
+Sequence Transformer models for flux gap-filling: FluxBERT and FluxGPT.
 
-Motivation
-----------
-BERT pretraining is a natural fit for gap-filling:
-  BERT masks tokens in a sentence and predicts them from context.
-  Gap-filling masks FCH4 observations and predicts them from context.
+Why the previous design under-performed
+---------------------------------------
+The point-in-time models (RF / XGBoost / Lasso / ANN) map met features to
+FCH4 one row at a time.  A Transformer can only beat them if it exploits
+something they cannot: the *temporal structure* of FCH4 — in particular the
+observed FCH4 values that surround a gap.
 
-This module implements a temporal Transformer encoder with two phases:
+The earlier FluxBERT failed to do this for two reasons:
 
-  1. Pretraining (self-supervised gap-filling warm-up):
-     Artificially gaps positions in the FCH4 target sequence using
-     consecutive-run masks drawn from the site-specific gap-length
-     distribution (the same PMF used in preprocess/artificial.py).
-     The model predicts FCH4 at those positions from the surrounding
-     met-feature context — exactly the downstream gap-filling task.
-     This forces the encoder to learn diurnal cycles, cross-feature
-     correlations, and seasonal structure before the supervised phase.
+  1. It never fed FCH4 as an input.  It was a fancy met->FCH4 regressor with
+     temporal smoothing, so it had no structural edge over an MLP.
 
-  2. Fine-tuning (supervised):
-     Predicts FCH4 at every position in a temporal context window,
-     supervised against observed values. At inference, only the centre
-     position is used, which has the most balanced past/future context.
+  2. It built sliding windows over the *rows of train.csv / test.csv*, but the
+     preprocessing pipeline extracts artificial-gap rows into a NON-CONTIGUOUS
+     table.  test.csv rows can be days apart, so a 48-"step" window spanned
+     unrelated points and the temporal context was meaningless.
 
-Key advantage over point-in-time models (RF, XGBoost, Lasso, ANN):
-  Bidirectional self-attention over a full-day context window (48 steps)
-  lets the model exploit both earlier and later observations simultaneously,
-  matching how human expert forecasters fill gaps.
+New design (this module)
+------------------------
+Both models treat gap-filling the way it actually works:
+
+  * FCH4 is an input channel that is *masked* at the positions to predict.
+    Observed FCH4 at neighbouring time steps becomes an anchor the model
+    interpolates / extrapolates from — exactly what RF/XGB cannot do.
+
+  * Sequences are reconstructed from the real TIMESTAMP_END, not row order.
+    At inference the model merges its stored training observations with the
+    query rows, sorts by real time, and builds each window from true temporal
+    neighbours.  A relative-time encoding tells the model how far apart the
+    (irregularly spaced) observations are.
+
+  * FluxBERT uses bidirectional attention (past AND future anchors).
+    FluxGPT uses causal attention (past anchors only); the query sits at the
+    end of its window.
+
+Training objective (BERT-style masked modelling) is identical to the
+downstream task: hide observed FCH4 at chosen positions (always the window
+centre, plus random consecutive runs drawn from the site gap-length PMF) and
+predict them from context.  This is a direct match to gap-filling, so a
+position that is unobserved at inference looks exactly like a masked position
+seen during training.
 """
 
 import numpy as np
@@ -44,74 +59,48 @@ except ImportError:
     _TORCH_AVAILABLE = False
 
 
+# Fixed reference epoch so that TIMESTAMP_END -> integer step index is
+# consistent between fit() and predict() (30-minute resolution).
+_EPOCH = np.datetime64('2000-01-01T00:00')
+_STEP = np.timedelta64(30, 'm')
+
+
 # ---------------------------------------------------------------------------
-# Window utilities
+# Time helpers
 # ---------------------------------------------------------------------------
 
-def _build_windows(X: np.ndarray, seq_len: int) -> np.ndarray:
+def _timestamps_to_steps(ts) -> np.ndarray:
+    """Convert TIMESTAMP_END (YYYYMMDDHHmm) to integer 30-min step indices.
+
+    The absolute origin is arbitrary but shared across fit/predict so that
+    training anchors and query rows land on the same axis.
     """
-    Build centred sliding windows from a 2-D time-series array.
+    s = pd.to_numeric(pd.Series(ts).astype('int64'), errors='raise')
+    dt = pd.to_datetime(s.astype(str), format='%Y%m%d%H%M').values  # datetime64[ns]
+    steps = ((dt - _EPOCH) / _STEP)
+    return np.rint(steps.astype(np.float64)).astype(np.int64)
 
-    Each output row i is a window of seq_len steps centred on X[i].
-    Edge rows are padded by replicating the first/last observation.
 
-    Uses numpy stride tricks to avoid a Python loop; materialises a copy.
+def _time_encoding(delta_steps: np.ndarray, n_freq: int) -> np.ndarray:
+    """Sinusoidal encoding of a *relative* time offset (in 30-min steps).
 
-    Parameters
-    ----------
-    X        : (n, n_features)  float32
-    seq_len  : window length (works for both odd and even values)
-
-    Returns
-    -------
-    windows  : (n, seq_len, n_features)  float32
+    delta_steps : (...,) signed offset from the window centre.
+    Returns (..., 2 * n_freq) float32.  Multi-scale frequencies span roughly
+    1 step (30 min) up to ~10^4 steps (~7 months), so the model can tell
+    "half an hour apart" from "three days apart".
     """
-    n, n_feat = X.shape
-    half  = seq_len // 2
-    right = seq_len - half - 1
-
-    Xp = np.concatenate([
-        np.tile(X[:1],  (half,  1)),
-        X,
-        np.tile(X[-1:], (right, 1)),
-    ], axis=0).astype(np.float32)  # (n + seq_len - 1, n_feat)
-
-    # Vectorised sliding window via stride tricks
-    s0, s1 = Xp.strides
-    windows = np.lib.stride_tricks.as_strided(
-        Xp,
-        shape=(n, seq_len, n_feat),
-        strides=(s0, s0, s1),
-    )
-    return windows.copy()  # materialise to avoid aliasing issues
+    delta = delta_steps.astype(np.float32)
+    # Geometric frequencies, same spirit as Transformer positional encodings.
+    freqs = np.exp(
+        np.arange(n_freq, dtype=np.float32) * (-np.log(10000.0) / max(1, n_freq))
+    )  # (n_freq,)
+    ang = delta[..., None] * freqs  # (..., n_freq)
+    return np.concatenate([np.sin(ang), np.cos(ang)], axis=-1).astype(np.float32)
 
 
-def _build_y_windows(y: np.ndarray, seq_len: int) -> np.ndarray:
-    """
-    Build centred y windows matching _build_windows layout.
-
-    Returns
-    -------
-    windows : (n, seq_len)  float32
-    """
-    n     = len(y)
-    half  = seq_len // 2
-    right = seq_len - half - 1
-
-    yp = np.concatenate([
-        np.repeat(y[:1],  half),
-        y,
-        np.repeat(y[-1:], right),
-    ]).astype(np.float32)  # (n + seq_len - 1,)
-
-    s0 = yp.strides[0]
-    windows = np.lib.stride_tricks.as_strided(
-        yp,
-        shape=(n, seq_len),
-        strides=(s0, s0),
-    )
-    return windows.copy()
-
+# ---------------------------------------------------------------------------
+# Consecutive-run masking (mimics real gap-length distribution)
+# ---------------------------------------------------------------------------
 
 def _sample_gap_mask(
     n_timesteps: int,
@@ -119,23 +108,13 @@ def _sample_gap_mask(
     mask_frac: float,
     rng: np.random.Generator,
 ) -> np.ndarray:
-    """
-    Sample a boolean mask with consecutive gap runs drawn from sampling_pmf.
+    """Boolean mask with consecutive True runs drawn from sampling_pmf.
 
-    Returns a (n_timesteps,) bool array where True marks positions to be
-    treated as gaps.  Gap lengths are drawn i.i.d. from sampling_pmf (same
-    logic as sample_artificial_gaps in preprocess/artificial.py) so the
-    masked distribution matches the site-specific empirical gap structure.
-
-    Parameters
-    ----------
-    n_timesteps  : sequence length T
-    sampling_pmf : PMF over gap lengths (index = length, index 0 = prob 0)
-    mask_frac    : target fraction of positions to mask
-    rng          : numpy Generator for reproducibility
+    Gap lengths are sampled i.i.d. from sampling_pmf (index = length), matching
+    the site-specific empirical gap structure used in preprocess/artificial.py.
     """
     mask = np.zeros(n_timesteps, dtype=bool)
-    n_to_mask = max(1, int(n_timesteps * mask_frac))
+    n_to_mask = max(1, int(round(n_timesteps * mask_frac)))
     available = np.ones(n_timesteps, dtype=bool)
     n_masked = 0
 
@@ -145,8 +124,8 @@ def _sample_gap_mask(
         avail_idx = np.where(available)[0]
         if len(avail_idx) == 0:
             break
-        start    = int(rng.choice(avail_idx))
-        gap_len  = int(rng.choice(len(sampling_pmf), p=sampling_pmf))
+        start = int(rng.choice(avail_idx))
+        gap_len = int(rng.choice(len(sampling_pmf), p=sampling_pmf))
         if gap_len == 0:
             continue
         end = min(start + gap_len, n_timesteps)
@@ -159,59 +138,46 @@ def _sample_gap_mask(
     return mask
 
 
+def _default_pmf(seq_len: int) -> np.ndarray:
+    """Geometric fallback gap-length PMF (used if no site PMF supplied)."""
+    max_gap = min(96, seq_len * 2)
+    p = 0.3
+    k = np.arange(max_gap + 1)
+    pmf = np.zeros(max_gap + 1, dtype=np.float64)
+    pmf[1:] = (1.0 - p) ** (k[1:] - 1) * p
+    return pmf / pmf.sum()
+
+
 # ---------------------------------------------------------------------------
 # PyTorch module
 # ---------------------------------------------------------------------------
 
-class _SinusoidalPE(nn.Module):
-    """Fixed sinusoidal positional encoding (no learnable parameters)."""
+class _SeqEncoderModule(nn.Module):
+    """Transformer encoder over an irregular temporal window.
 
-    def __init__(self, d_model: int, max_len: int = 512):
-        super().__init__()
-        pe = torch.zeros(max_len, d_model)
-        pos = torch.arange(0, max_len, dtype=torch.float).unsqueeze(1)
-        div = torch.exp(
-            torch.arange(0, d_model, 2, dtype=torch.float)
-            * (-np.log(10000.0) / d_model)
-        )
-        pe[:, 0::2] = torch.sin(pos * div)
-        pe[:, 1::2] = torch.cos(pos * div[: d_model // 2])
-        self.register_buffer('pe', pe.unsqueeze(0))  # (1, max_len, d_model)
-
-    def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
-        return x + self.pe[:, : x.size(1)]
-
-
-class _FluxBERTModule(nn.Module):
-    """
-    Bidirectional Transformer encoder for temporal flux sequences.
-
-    forward(x) predicts FCH4 at every temporal position.
-    Pretraining uses the same forward pass; the caller selects which
-    positions contribute to the loss (positions masked by gap patterns).
+    Input already carries a relative-time encoding, so no absolute positional
+    encoding is added here.  ``causal=True`` restricts each position to attend
+    to itself and earlier positions (GPT); ``False`` is fully bidirectional
+    (BERT).
     """
 
     def __init__(
         self,
-        n_features: int,
-        d_model: int = 512,
-        nhead: int = 8,
-        num_layers: int = 6,
-        dim_feedforward: int = 2048,
+        input_dim: int,
+        d_model: int = 96,
+        nhead: int = 4,
+        num_layers: int = 3,
+        dim_feedforward: int = 192,
         dropout: float = 0.1,
-        seq_len: int = 48,
+        causal: bool = False,
     ):
         super().__init__()
-        self.seq_len = seq_len
+        self.causal = causal
 
-        # Feature embedding: n_features → d_model
         self.input_proj = nn.Sequential(
-            nn.Linear(n_features, d_model),
+            nn.Linear(input_dim, d_model),
             nn.LayerNorm(d_model),
         )
-        self.pos_enc = _SinusoidalPE(d_model, max_len=seq_len + 8)
-
-        # Fully bidirectional encoder — no src_mask, all positions attend to all
         enc_layer = nn.TransformerEncoderLayer(
             d_model=d_model,
             nhead=nhead,
@@ -220,19 +186,14 @@ class _FluxBERTModule(nn.Module):
             batch_first=True,
         )
         self.encoder = nn.TransformerEncoder(
-            enc_layer,
-            num_layers=num_layers,
-            norm=nn.LayerNorm(d_model),
+            enc_layer, num_layers=num_layers, norm=nn.LayerNorm(d_model)
         )
-
-        # FCH4 regression head — shared by both pretrain and fine-tune phases
         self.pred_head = nn.Sequential(
             nn.Linear(d_model, d_model // 2),
             nn.GELU(),
             nn.Dropout(dropout),
             nn.Linear(d_model // 2, 1),
         )
-
         self._init_weights()
 
     def _init_weights(self):
@@ -242,70 +203,39 @@ class _FluxBERTModule(nn.Module):
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
 
-    def _encode(self, x: 'torch.Tensor') -> 'torch.Tensor':
-        """(B, T, F) → (B, T, d_model)"""
-        h = self.input_proj(x)
-        h = self.pos_enc(h)
-        return self.encoder(h)
-
     def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
-        """
-        x : (B, T, F)
-        Returns (B, T) – FCH4 prediction at every temporal position
-        """
-        h = self._encode(x)
+        """x : (B, T, input_dim) -> (B, T) FCH4 prediction at every position."""
+        h = self.input_proj(x)
+        mask = None
+        if self.causal:
+            T = x.size(1)
+            mask = torch.triu(
+                torch.full((T, T), float('-inf'), device=x.device), diagonal=1
+            )
+        h = self.encoder(h, mask=mask)
         return self.pred_head(h).squeeze(-1)
 
 
 # ---------------------------------------------------------------------------
-# BaseModel subclass
+# Shared BaseModel subclass
 # ---------------------------------------------------------------------------
 
-class FluxBERT(BaseModel):
-    """
-    BERT-like Transformer gap-filling model.
+class _FluxSeqBase(BaseModel):
+    """Shared implementation for FluxBERT (bidirectional) and FluxGPT (causal).
 
-    Differences from the point-in-time models (Lasso / RF / XGBoost / ANN):
-      • Uses a sliding temporal window (default 48 steps = 1 day) so each
-        prediction is informed by surrounding meteorological context.
-      • Bidirectional attention: past AND future observations contribute equally.
-      • Optional self-supervised pretraining: artificially masks FCH4 positions
-        using consecutive-run patterns from the site-specific gap-length PMF
-        (same distribution used in preprocessing), then trains the same
-        prediction head to fill those gaps — a direct warm-up for the
-        gap-filling task before supervised fine-tuning.
-      • No RandomizedSearchCV loop; hyperparameters are fixed but can be tuned
-        by the caller.
-
-    Parameters
-    ----------
-    predictor_subset : list[str]
-        Feature names (passed through from train.py).
-    seq_len : int
-        Context window length.  48 ≈ 1 day at 30-min resolution.
-    d_model : int
-        Transformer hidden dimension.
-    nhead : int
-        Number of attention heads (must divide d_model).
-    num_layers : int
-        Number of Transformer encoder layers.
-    dim_feedforward : int
-        Inner width of the feed-forward sub-layer.
-    pretrain_epochs : int
-        Epochs for gap-prediction warm-up (0 to skip).
-    finetune_epochs : int
-        Maximum epochs for supervised FCH4 fine-tuning.
-    pretrain_mask_ratio : float
-        Fraction of temporal positions masked during pretraining.
-    batch_size : int
-        Mini-batch size for both phases.
-    lr : float
-        AdamW learning rate.
-    do_pretrain : bool
-        Whether to run the self-supervised pretraining phase.
-    patience : int
-        Early-stopping patience in fine-tuning epochs.
+    Subclasses set ``causal`` and ``center_at_end``.
     """
+
+    # Signals for train.py / the ensemble.
+    accepts_sampling_pmf = True   # fit() takes a site gap-length PMF
+    is_gpu_sequence = True        # folds must run sequentially (one GPU/CPU model)
+
+    causal = False
+    center_at_end = False
+    # Default fraction of positions masked during training.  Causal (GPT)
+    # models mask more so that more positions contribute a next-value loss
+    # (each masked token is predicted from its unmasked past neighbours).
+    default_mask_ratio = 0.3
 
     def __init__(
         self,
@@ -313,24 +243,26 @@ class FluxBERT(BaseModel):
         cv: int = 5,
         n_iter: int = 20,
         inner_n_jobs: int = 1,
-        seq_len: int = 48,
-        d_model: int = 64,
+        seq_len: int = 64,
+        d_model: int = 96,
         nhead: int = 4,
-        num_layers: int = 2,
-        dim_feedforward: int = 128,
-        pretrain_epochs: int = 30,
-        finetune_epochs: int = 200,
-        pretrain_mask_ratio: float = 0.15,
+        num_layers: int = 3,
+        dim_feedforward: int = 192,
+        dropout: float = 0.1,
+        n_time_freq: int = 6,
+        epochs: int = 150,
+        mask_ratio: float = None,
         batch_size: int = 128,
-        lr: float = 3e-4,
-        do_pretrain: bool = True,
-        patience: int = 20,
+        lr: float = 5e-4,
+        weight_decay: float = 0.01,
+        patience: int = 15,
+        max_windows_per_epoch: int = None,
     ):
         super().__init__(predictor_subset, cv, n_iter, inner_n_jobs)
 
         if not _TORCH_AVAILABLE:
             raise ImportError(
-                "PyTorch is required for FluxBERT. "
+                "PyTorch is required for sequence models. "
                 "Install with: pip install torch"
             )
 
@@ -339,243 +271,272 @@ class FluxBERT(BaseModel):
         self.nhead = nhead
         self.num_layers = num_layers
         self.dim_feedforward = dim_feedforward
-        self.pretrain_epochs = pretrain_epochs
-        self.finetune_epochs = finetune_epochs
-        self.pretrain_mask_ratio = pretrain_mask_ratio
+        self.dropout = dropout
+        self.n_time_freq = n_time_freq
+        self.epochs = epochs
+        self.mask_ratio = self.default_mask_ratio if mask_ratio is None else mask_ratio
         self.batch_size = batch_size
         self.lr = lr
-        self.do_pretrain = do_pretrain
+        self.weight_decay = weight_decay
         self.patience = patience
+        # Cap windows seen per epoch (stochastic subsampling of centres).
+        # None = use every training centre each epoch (GPU default).
+        self.max_windows_per_epoch = max_windows_per_epoch
 
-        # Keeps BaseModel.predict from trying to use a scaler it didn't fit.
-        # FluxBERT manages its own scaler_ internally.
+        # BaseModel.predict is fully overridden; ensure no stray scaler is used.
         self.scaler = None
 
-        # Fitted attributes (all set during fit())
-        self.bert_   = None
+        # Window geometry
+        if self.center_at_end:
+            self._offsets = np.arange(-(seq_len - 1), 1, dtype=np.int64)
+            self._center_pos = seq_len - 1
+        else:
+            half = seq_len // 2
+            self._offsets = np.arange(-half, seq_len - half, dtype=np.int64)
+            self._center_pos = half
+
+        # Fitted attributes
+        self.net_ = None
         self._device = None
         self.scaler_ = StandardScaler()
         self._y_mean = 0.0
-        self._y_std  = 1.0
+        self._y_std = 1.0
+        # Stored training sequence (sorted by time) used as anchors at inference
+        self._seq_steps = None    # (n_tr,) int64
+        self._seq_Xmet = None     # (n_tr, F) float32, scaled
+        self._seq_fch4n = None    # (n_tr,) float32, normalised
+
+    # ------------------------------------------------------------------
+    # Feature / sequence preparation
+    # ------------------------------------------------------------------
+
+    def _prepare_features(self, X, fit: bool):
+        """Return (steps, Xmet_scaled) for the rows of X.
+
+        ``fit`` controls whether the scaler / imputer are fitted or reused.
+        TIMESTAMP_END is read *before* preprocess (which drops it).
+        """
+        steps = _timestamps_to_steps(X['TIMESTAMP_END'])
+
+        Xf = self.preprocess(X)
+        if fit:
+            Xf = self.impute(Xf)               # fits imputer, sets _dropped_nan_cols
+            self.predictors = Xf.columns.tolist()
+            Xmet = self.scaler_.fit_transform(Xf.values).astype(np.float32)
+        else:
+            dropped = getattr(self, '_dropped_nan_cols', [])
+            if dropped:
+                Xf = Xf.drop(columns=[c for c in dropped if c in Xf.columns])
+            if self.imputer is not None:
+                Xf = pd.DataFrame(
+                    self.imputer.transform(Xf), index=Xf.index, columns=Xf.columns
+                )
+            # Restore training column order; fill absent columns with the
+            # training-space mean so they standardise to ~0.
+            for i, c in enumerate(self.predictors):
+                if c not in Xf.columns:
+                    Xf[c] = float(self.scaler_.mean_[i])
+            Xf = Xf[self.predictors]
+            Xmet = self.scaler_.transform(Xf.values).astype(np.float32)
+
+        return steps, Xmet
+
+    def _window_indices(self, centers: np.ndarray, n: int) -> np.ndarray:
+        """(m, seq_len) neighbour indices for each centre, edge-clipped."""
+        idx = centers[:, None] + self._offsets[None, :]
+        return np.clip(idx, 0, n - 1)
+
+    def _gather_window(self, idx, steps, Xmet, fch4, obs):
+        """Gather per-window arrays and build the static (met + time) block.
+
+        Returns
+        -------
+        static : (m, T, F + 2*n_time_freq) float32
+        fv     : (m, T) float32  normalised FCH4 at each window position
+        ob     : (m, T) float32  1 where FCH4 is observed
+        """
+        center_steps = steps[idx[:, self._center_pos]]           # (m,)
+        win_steps = steps[idx]                                    # (m, T)
+        delta = win_steps - center_steps[:, None]                # (m, T)
+        time_enc = _time_encoding(delta, self.n_time_freq)       # (m, T, 2F_t)
+        met = Xmet[idx]                                          # (m, T, F)
+        static = np.concatenate([met, time_enc], axis=-1).astype(np.float32)
+        fv = fch4[idx].astype(np.float32)
+        ob = obs[idx].astype(np.float32)
+        return static, fv, ob
 
     # ------------------------------------------------------------------
     # Training
     # ------------------------------------------------------------------
 
     def fit(self, X, y, sampling_pmf=None):
-        """
-        Train FluxBERT.
-
-        Steps
-        -----
-        1. Shared preprocessing (temporal features, wind encoding, imputation).
-        2. Drop NaN target rows (defensive; training CSVs should be gap-free).
-        3. StandardScaler + target normalisation.
-        4. Build default geometric gap PMF if sampling_pmf not provided.
-        5. Split train/val BEFORE windowing to prevent context-window leakage.
-        6. Build centred sliding windows for each split.
-        7. (Optional) Pretraining: predict FCH4 at consecutive-run gap positions
-           drawn from sampling_pmf — warm-up for the downstream task.
-        8. Supervised FCH4 fine-tuning with batched validation + early stopping.
-
-        Parameters
-        ----------
-        sampling_pmf : np.ndarray or None
-            Site-specific gap-length PMF from preprocess/artificial.py
-            (loaded from gap_dist.npy by train.py).  When None, falls back
-            to a geometric distribution (p=0.3, max gap=96 steps).
-        """
         import torch
 
-        # Build default gap-length distribution if not provided by train.py.
-        # Geometric(p=0.3) gives mean gap ≈ 3 steps; support up to 2 days.
         if sampling_pmf is None:
-            max_gap = min(96, self.seq_len * 2)
-            p = 0.3
-            k = np.arange(max_gap + 1)
-            default_pmf = np.zeros(max_gap + 1, dtype=np.float64)
-            default_pmf[1:] = (1.0 - p) ** (k[1:] - 1) * p
-            sampling_pmf = default_pmf / default_pmf.sum()
+            sampling_pmf = _default_pmf(self.seq_len)
+        else:
+            sampling_pmf = np.asarray(sampling_pmf, dtype=np.float64)
+            sampling_pmf = sampling_pmf / sampling_pmf.sum()
 
-        X = self.preprocess(X)
-        X = self.impute(X)                      # sets self.imputer, self._dropped_nan_cols
-        self.predictors = X.columns.tolist()
-
-        X_arr = self.scaler_.fit_transform(X.values).astype(np.float32)
+        steps, Xmet = self._prepare_features(X, fit=True)
         y_arr = np.asarray(y, dtype=np.float32)
 
-        # Drop rows where target is NaN (defensive)
-        valid_mask = ~np.isnan(y_arr)
-        if not valid_mask.all():
-            X_arr = X_arr[valid_mask]
-            y_arr = y_arr[valid_mask]
+        # Drop rows with NaN target (defensive; train.csv should be gap-free).
+        valid = ~np.isnan(y_arr)
+        if not valid.all():
+            steps, Xmet, y_arr = steps[valid], Xmet[valid], y_arr[valid]
+
+        # Sort the training observations by real time -> anchor sequence.
+        order = np.argsort(steps, kind='stable')
+        steps, Xmet, y_arr = steps[order], Xmet[order], y_arr[order]
 
         self._y_mean = float(y_arr.mean())
-        self._y_std  = float(y_arr.std()) + 1e-8
-        y_norm = (y_arr - self._y_mean) / self._y_std
+        self._y_std = float(y_arr.std()) + 1e-8
+        fch4n = (y_arr - self._y_mean) / self._y_std
 
-        # --- Train / val split BEFORE windowing -------------------------
-        # A buffer of seq_len//2 rows is removed between the two halves to
-        # prevent any training window from overlapping with the val range.
-        n     = len(X_arr)
-        val_n = max(self.seq_len, int(n * 0.1))
-        buf   = self.seq_len // 2
-        tr_end = n - val_n - buf            # exclusive upper bound for training
+        # Persist the anchor sequence for inference.
+        self._seq_steps = steps
+        self._seq_Xmet = Xmet
+        self._seq_fch4n = fch4n.astype(np.float32)
 
-        X_tr,  X_val  = X_arr[:tr_end],  X_arr[-val_n:]
-        y_tr,  y_val  = y_norm[:tr_end],  y_norm[-val_n:]
+        n = len(steps)
+        obs = np.ones(n, dtype=np.float32)
 
-        X_win_tr  = _build_windows(X_tr,  self.seq_len)
-        y_win_tr  = _build_y_windows(y_tr, self.seq_len)
-        X_win_val = _build_windows(X_val, self.seq_len)
-        y_win_val = _build_y_windows(y_val, self.seq_len)
+        # Time-ordered train/val split of the *centres* (windows may overlap the
+        # boundary, but every centre's own FCH4 is masked, so there is no leak).
+        n_val = max(self.seq_len, int(n * 0.1))
+        val_centers = np.arange(n - n_val, n)
+        tr_centers = np.arange(0, n - n_val)
+        if len(tr_centers) == 0:      # tiny site fallback
+            tr_centers = np.arange(n)
+            val_centers = np.arange(n)
 
-        # --- Model ---
-        self._device = torch.device(
-            'cuda' if torch.cuda.is_available() else 'cpu'
-        )
-        self.bert_ = _FluxBERTModule(
-            n_features=X_arr.shape[1],
+        idx_tr = self._window_indices(tr_centers, n)
+        idx_val = self._window_indices(val_centers, n)
+
+        static_tr, fv_tr, ob_tr = self._gather_window(idx_tr, steps, Xmet, fch4n, obs)
+        static_val, fv_val, ob_val = self._gather_window(idx_val, steps, Xmet, fch4n, obs)
+
+        input_dim = static_tr.shape[-1] + 2   # + fch4 value + observed flag
+        self._device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        self.net_ = _SeqEncoderModule(
+            input_dim=input_dim,
             d_model=self.d_model,
             nhead=self.nhead,
             num_layers=self.num_layers,
             dim_feedforward=self.dim_feedforward,
-            seq_len=self.seq_len,
+            dropout=self.dropout,
+            causal=self.causal,
         ).to(self._device)
 
-        if self.do_pretrain and self.pretrain_epochs > 0:
-            self._run_pretrain(X_win_tr, y_win_tr, sampling_pmf)
-
-        self._run_finetune(X_win_tr, y_win_tr, X_win_val, y_win_val)
+        self._train_loop(
+            static_tr, fv_tr, ob_tr,
+            static_val, fv_val, ob_val,
+            sampling_pmf,
+        )
         return self
 
-    def _run_pretrain(
-        self,
-        X_win: np.ndarray,
-        y_win: np.ndarray,
-        sampling_pmf: np.ndarray,
-    ):
-        """
-        Warm-up phase: predict FCH4 at positions masked with consecutive gap
-        runs drawn from sampling_pmf (the site-specific gap-length distribution
-        from preprocess/artificial.py).
+    def _assemble_input(self, static, fv, provided):
+        """Concatenate static block with the (masked) FCH4 channels."""
+        import torch
+        fch4_in = (fv * provided).unsqueeze(-1)
+        flag = provided.float().unsqueeze(-1)
+        return torch.cat([static, fch4_in, flag], dim=-1)
 
-        Uses the same pred_head as fine-tuning — no separate pretrain head.
-        The model sees all met features at all positions (fully observed);
-        "masking" only governs which positions contribute to the MSE loss.
-        This directly trains the gap-filling capability before supervised fine-tuning.
-        """
+    def _train_loop(self, static_tr, fv_tr, ob_tr,
+                    static_val, fv_val, ob_val, sampling_pmf):
         import torch
 
-        # Keep data on CPU; transfer one batch at a time to avoid pinning the
-        # full training set on GPU (critical when folds run in parallel).
-        Xt = torch.from_numpy(np.ascontiguousarray(X_win))  # (n, T, F) CPU
-        yt = torch.from_numpy(np.ascontiguousarray(y_win))  # (n, T)   CPU
-        n  = len(Xt)
-        T  = X_win.shape[1]
+        dev = self._device
+        static_tr_t = torch.from_numpy(static_tr)
+        fv_tr_t = torch.from_numpy(fv_tr)
+        ob_tr_t = torch.from_numpy(ob_tr)
 
-        opt   = optim.AdamW(self.bert_.parameters(), lr=self.lr, weight_decay=0.01)
-        sched = optim.lr_scheduler.CosineAnnealingLR(opt, T_max=self.pretrain_epochs)
+        static_val_t = torch.from_numpy(static_val).to(dev)
+        fv_val_t = torch.from_numpy(fv_val).to(dev)
+        ob_val_t = torch.from_numpy(ob_val).to(dev)
+        T = static_tr.shape[1]
+        cpos = self._center_pos
 
-        rng = np.random.default_rng(42)
-        self.bert_.train()
-        for _ in range(self.pretrain_epochs):
-            perm = torch.randperm(n)                          # CPU permutation
-            for start in range(0, n, self.batch_size):
-                batch_idx = perm[start: start + self.batch_size]
-                bx = Xt[batch_idx].to(self._device)           # H2D per batch
-                by = yt[batch_idx].to(self._device)
-                B  = bx.shape[0]
-
-                # Sample consecutive gap masks — realistic gap structure
-                masks = np.stack([
-                    _sample_gap_mask(T, sampling_pmf, self.pretrain_mask_ratio, rng)
-                    for _ in range(B)
-                ])  # (B, T) bool
-                mask_t = torch.from_numpy(masks).to(self._device)
-
-                if not mask_t.any():
-                    continue
-
-                pred = self.bert_(bx)                          # (B, T)
-                loss = nn.functional.mse_loss(pred[mask_t], by[mask_t])
-
-                opt.zero_grad()
-                loss.backward()
-                nn.utils.clip_grad_norm_(self.bert_.parameters(), 1.0)
-                opt.step()
-            sched.step()
-
-    def _run_finetune(
-        self,
-        X_win: np.ndarray, y_win: np.ndarray,
-        X_win_val: np.ndarray, y_win_val: np.ndarray,
-    ):
-        """
-        Supervised FCH4 fine-tuning.
-
-        Predicts FCH4 at every position in each window (not just the centre)
-        to maximise supervision signal.  Best weights are restored after
-        early stopping.  Validation forward pass is batched to avoid OOM.
-        """
-        import torch
-
-        # Keep data on CPU; transfer one batch at a time to avoid pinning the
-        # full dataset on GPU (critical when folds run in parallel).
-        Xtr  = torch.from_numpy(np.ascontiguousarray(X_win))      # CPU
-        ytr  = torch.from_numpy(np.ascontiguousarray(y_win))      # CPU
-        Xval = torch.from_numpy(np.ascontiguousarray(X_win_val))  # CPU
-        yval = torch.from_numpy(np.ascontiguousarray(y_win_val))  # CPU
-
-        n_tr = len(Xtr)
-        opt  = optim.AdamW(self.bert_.parameters(), lr=self.lr, weight_decay=0.01)
-        # Linear warmup for 10% of epochs, then reduce on plateau.
-        # Warmup prevents mean-collapse at epoch 0 for small-data sites.
-        warmup_epochs = max(1, self.finetune_epochs // 10)
-        warmup_sched  = optim.lr_scheduler.LinearLR(
-            opt, start_factor=0.1, end_factor=1.0, total_iters=warmup_epochs
+        opt = optim.AdamW(self.net_.parameters(), lr=self.lr,
+                          weight_decay=self.weight_decay)
+        warmup = max(1, self.epochs // 10)
+        warmup_sched = optim.lr_scheduler.LinearLR(
+            opt, start_factor=0.1, end_factor=1.0, total_iters=warmup
         )
         plateau_sched = optim.lr_scheduler.ReduceLROnPlateau(opt, patience=5, factor=0.5)
 
-        best_val   = float('inf')
+        rng = np.random.default_rng(42)
+        n_tr = len(static_tr)
+        best_val = float('inf')
         best_state = None
         no_improve = 0
 
-        for epoch in range(self.finetune_epochs):
-            self.bert_.train()
-            perm = torch.randperm(n_tr)                           # CPU permutation
-            for start in range(0, n_tr, self.batch_size):
-                idx  = perm[start: start + self.batch_size]
-                bx = Xtr[idx].to(self._device)                    # H2D per batch
-                by = ytr[idx].to(self._device)
-                pred = self.bert_(bx)                              # (B, T)
-                loss = nn.functional.mse_loss(pred, by)
+        cap = self.max_windows_per_epoch
+        for epoch in range(self.epochs):
+            self.net_.train()
+            perm = np.random.default_rng(epoch).permutation(n_tr)
+            if cap is not None and cap < n_tr:
+                perm = perm[:cap]
+            for start in range(0, len(perm), self.batch_size):
+                bidx = perm[start:start + self.batch_size]
+                static_b = static_tr_t[bidx].to(dev)
+                fv_b = fv_tr_t[bidx].to(dev)
+                ob_b = ob_tr_t[bidx].to(dev)
+                B = static_b.shape[0]
+
+                # Build mask: centre always hidden, plus random consecutive runs.
+                to_mask = np.zeros((B, T), dtype=bool)
+                to_mask[:, cpos] = True
+                for b in range(B):
+                    to_mask[b] |= _sample_gap_mask(T, sampling_pmf, self.mask_ratio, rng)
+                to_mask_t = torch.from_numpy(to_mask).to(dev)
+
+                ob_bool = ob_b.bool()
+                provided = ob_bool & ~to_mask_t          # FCH4 shown to model
+                loss_mask = ob_bool & to_mask_t          # positions to predict
+
+                inp = self._assemble_input(static_b, fv_b, provided)
+                pred = self.net_(inp)
+                if loss_mask.any():
+                    loss = nn.functional.mse_loss(pred[loss_mask], fv_b[loss_mask])
+                else:
+                    continue
+
                 opt.zero_grad()
                 loss.backward()
-                nn.utils.clip_grad_norm_(self.bert_.parameters(), 1.0)
+                nn.utils.clip_grad_norm_(self.net_.parameters(), 1.0)
                 opt.step()
 
-            # Batched validation — each batch H2D on demand
-            self.bert_.eval()
-            val_sq_sum = 0.0
-            val_count  = 0
+            # Validation: mask only the centre (matches inference).
+            self.net_.eval()
             with torch.no_grad():
-                for vs in range(0, len(Xval), self.batch_size):
-                    vx = Xval[vs: vs + self.batch_size].to(self._device)
-                    vy = yval[vs: vs + self.batch_size].to(self._device)
-                    diff = self.bert_(vx) - vy
-                    val_sq_sum += (diff * diff).sum().item()
-                    val_count  += diff.numel()
-            val_loss = val_sq_sum / val_count
+                val_sq = 0.0
+                val_cnt = 0
+                for vs in range(0, len(static_val_t), self.batch_size):
+                    sb = static_val_t[vs:vs + self.batch_size]
+                    fb = fv_val_t[vs:vs + self.batch_size]
+                    obb = ob_val_t[vs:vs + self.batch_size].bool()
+                    prov = obb.clone()
+                    prov[:, cpos] = False
+                    inp = self._assemble_input(sb, fb, prov)
+                    pred = self.net_(inp)[:, cpos]
+                    tgt = fb[:, cpos]
+                    m = obb[:, cpos]
+                    if m.any():
+                        diff = pred[m] - tgt[m]
+                        val_sq += (diff * diff).sum().item()
+                        val_cnt += int(m.sum().item())
+            val_loss = val_sq / max(1, val_cnt)
 
-            if epoch < warmup_epochs:
+            if epoch < warmup:
                 warmup_sched.step()
             else:
                 plateau_sched.step(val_loss)
 
             if val_loss < best_val:
-                best_val   = val_loss
-                best_state = {k: v.clone() for k, v in self.bert_.state_dict().items()}
+                best_val = val_loss
+                best_state = {k: v.clone() for k, v in self.net_.state_dict().items()}
                 no_improve = 0
             else:
                 no_improve += 1
@@ -583,93 +544,123 @@ class FluxBERT(BaseModel):
                     break
 
         if best_state is not None:
-            self.bert_.load_state_dict(best_state)
+            self.net_.load_state_dict(best_state)
 
     # ------------------------------------------------------------------
     # Inference
     # ------------------------------------------------------------------
 
     def predict(self, X) -> np.ndarray:
-        """
-        Predict FCH4 using centred context windows.
+        """Fill FCH4 at the rows of X using stored training anchors as context.
 
-        For each test time step, a window of seq_len consecutive feature
-        vectors (the step plus its temporal neighbours) is fed to the
-        Transformer; the output at the centre position is returned.
+        The query rows are merged with the training observations on the real
+        time axis; each query's window therefore contains its true temporal
+        neighbours.  Observed (training) FCH4 acts as an anchor; query FCH4 is
+        never read.
         """
-        import warnings
         import torch
 
-        X = self.preprocess(X)
-        dropped = getattr(self, '_dropped_nan_cols', [])
-        if dropped:
-            X = X.drop(columns=[c for c in dropped if c in X.columns])
-        if self.imputer is not None:
-            X = pd.DataFrame(
-                self.imputer.transform(X), index=X.index, columns=X.columns
-            )
+        q_steps, q_Xmet = self._prepare_features(X, fit=False)
+        nq = len(q_steps)
+        if nq == 0:
+            return np.array([], dtype=np.float32)
 
-        # Guarantee column order consistent with training.
-        # Fill missing columns with the training-time mean (in original feature
-        # space) so that after standardisation they become 0 rather than the
-        # wrong value.
-        for i, c in enumerate(self.predictors):
-            if c not in X.columns:
-                X[c] = float(self.scaler_.mean_[i])
-        X = X[self.predictors]
+        n_tr = len(self._seq_steps)
 
-        if len(X) < self.seq_len:
-            warnings.warn(
-                f"FluxBERT.predict received {len(X)} rows which is less than "
-                f"seq_len={self.seq_len}.  Predictions will rely heavily on "
-                "edge-padding and may be unreliable.",
-                UserWarning,
-                stacklevel=2,
-            )
+        all_steps = np.concatenate([self._seq_steps, q_steps])
+        all_Xmet = np.vstack([self._seq_Xmet, q_Xmet])
+        all_fch4 = np.concatenate([
+            self._seq_fch4n, np.zeros(nq, dtype=np.float32)
+        ])
+        all_obs = np.concatenate([
+            np.ones(n_tr, dtype=np.float32), np.zeros(nq, dtype=np.float32)
+        ])
+        # Query row identity (-1 for anchors) to recover original order.
+        all_id = np.concatenate([
+            np.full(n_tr, -1, dtype=np.int64), np.arange(nq, dtype=np.int64)
+        ])
 
-        X_arr = self.scaler_.transform(X.values).astype(np.float32)
-        X_win = _build_windows(X_arr, self.seq_len)   # (n, T, F)
-        center = self.seq_len // 2
+        order = np.argsort(all_steps, kind='stable')
+        s_steps = all_steps[order]
+        s_Xmet = all_Xmet[order]
+        s_fch4 = all_fch4[order]
+        s_obs = all_obs[order]
+        s_id = all_id[order]
 
-        # Migrate model to current device.  Check actual parameter device
-        # rather than self._device: __getstate__ calls bert_.cpu() in-place
-        # (even with deepcopy guard), so detect truth from the model itself.
+        n = len(s_steps)
+        q_pos = np.where(s_id >= 0)[0]        # positions of queries in sorted seq
+        q_rowid = s_id[q_pos]                 # original query indices
+
+        # Migrate model to the current device (handles CPU<->GPU host changes).
         target = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-        actual = next(self.bert_.parameters()).device
+        actual = next(self.net_.parameters()).device
         if actual != target:
-            self.bert_ = self.bert_.to(target)
+            self.net_ = self.net_.to(target)
         self._device = target
+        cpos = self._center_pos
 
-        self.bert_.eval()
-        preds = []
+        self.net_.eval()
+        out = np.empty(nq, dtype=np.float32)
         with torch.no_grad():
-            for i in range(0, len(X_win), self.batch_size):
-                batch = torch.tensor(X_win[i: i + self.batch_size], device=self._device)
-                out   = self.bert_(batch)              # (B, T)
-                preds.append(out[:, center].cpu().numpy())
+            for start in range(0, len(q_pos), self.batch_size):
+                centers = q_pos[start:start + self.batch_size]
+                idx = self._window_indices(centers, n)
+                static, fv, ob = self._gather_window(
+                    idx, s_steps, s_Xmet, s_fch4, s_obs
+                )
+                static_t = torch.from_numpy(static).to(self._device)
+                fv_t = torch.from_numpy(fv).to(self._device)
+                ob_t = torch.from_numpy(ob).to(self._device)
+                provided = ob_t.bool()        # anchors only; centre is unobserved
+                inp = self._assemble_input(static_t, fv_t, provided)
+                pred = self.net_(inp)[:, cpos]
+                out[q_rowid[start:start + len(centers)]] = pred.cpu().numpy()
 
-        return np.concatenate(preds) * self._y_std + self._y_mean
+        return out * self._y_std + self._y_mean
 
     # ------------------------------------------------------------------
     # Serialisation
     # ------------------------------------------------------------------
 
     def __getstate__(self):
-        """Move model to CPU before pickling so it loads on any host."""
         import copy
         state = self.__dict__.copy()
-        if state.get('bert_') is not None:
-            # deepcopy first to avoid mutating self.bert_ in-place (cpu() is
-            # in-place on nn.Module, which would break predict() after save())
-            state['bert_'] = copy.deepcopy(state['bert_']).cpu()
-        state['_device'] = None   # will be re-detected in predict()
+        if state.get('net_') is not None:
+            state['net_'] = copy.deepcopy(state['net_']).cpu()
+        state['_device'] = None
         return state
-
-    # ------------------------------------------------------------------
-    # Misc
-    # ------------------------------------------------------------------
 
     @property
     def feature_importances(self):
-        """Transformer has no scalar per-feature importance; returns empty dict."""
+        """Transformers expose no scalar per-feature importance."""
         return {}
+
+
+# ---------------------------------------------------------------------------
+# Concrete models
+# ---------------------------------------------------------------------------
+
+class FluxBERT(_FluxSeqBase):
+    """Bidirectional sequence Transformer for gap-filling.
+
+    Each prediction sees observed FCH4 from BOTH earlier and later time steps
+    (masked at the target position), which is the ideal setting for filling an
+    interior gap.
+    """
+    causal = False
+    center_at_end = False
+
+
+class FluxGPT(_FluxSeqBase):
+    """Causal sequence Transformer for gap-filling.
+
+    Each prediction attends only to earlier time steps (the query sits at the
+    end of its window), using past observed FCH4 as context — an
+    autoregressive counterpart to FluxBERT.
+    """
+    causal = True
+    center_at_end = True
+    # Mask more positions than BERT: every masked token yields a next-value
+    # loss from its past context, which a causal model needs for a strong
+    # training signal.
+    default_mask_ratio = 0.5

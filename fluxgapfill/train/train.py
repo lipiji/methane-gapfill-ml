@@ -29,9 +29,9 @@ def _train_one_fold(i, train_set, valid_set, ModelClass, predictor_subset,
         model_obj = ModelClass(predictor_subset=predictor_subset,
                                cv=inner_cv, n_iter=n_iter,
                                inner_n_jobs=inner_n_jobs)
-        # Pass sampling_pmf only to FluxBERT (other models don't accept it)
+        # Pass sampling_pmf only to sequence models (they alone accept it)
         fit_kwargs = {}
-        if sampling_pmf is not None and ModelClass.__name__ == 'FluxBERT':
+        if sampling_pmf is not None and getattr(ModelClass, 'accepts_sampling_pmf', False):
             fit_kwargs['sampling_pmf'] = sampling_pmf
         model_obj.fit(train_set, train_set['FCH4'], **fit_kwargs)
         model_obj.save(model_path)
@@ -216,11 +216,11 @@ def train(
                       f" - model: {model}\n" +
                       f" - predictors: {','.join(predictor_subset_print)}")
 
-                # GPU-based models (FluxBERT) must run folds sequentially:
+                # Sequence models (FluxBERT/FluxGPT) must run folds sequentially:
                 # parallel folds each claim GPU memory, multiplying VRAM usage
                 # by n_folds with no throughput benefit (GPU already parallelises
                 # internally).  CPU models keep the caller-specified n_jobs.
-                is_gpu_model = ModelClass.__name__ == 'FluxBERT'
+                is_gpu_model = getattr(ModelClass, 'is_gpu_sequence', False)
                 fold_n_jobs = 1 if is_gpu_model else n_jobs
                 # When outer folds run in parallel, inner search uses 1 job to
                 # avoid CPU oversubscription (n_outer * n_inner >> n_cores).
