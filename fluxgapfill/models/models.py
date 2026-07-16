@@ -349,7 +349,17 @@ class XGBoost(BaseModel):
             # GPU estimator manages its own parallelism; outer joblib would compete for VRAM
             n_jobs=1 if use_gpu else self.inner_n_jobs,
         )
-        rs.fit(X, y)
+        # RandomizedSearchCV's internal CV scoring calls the booster's
+        # inplace_predict on CPU-resident fold data while the GPU booster lives
+        # on cuda:0, which emits a harmless device-mismatch UserWarning (XGBoost
+        # transparently falls back to a DMatrix). Silence just that message; the
+        # filter runs inside each parallel fold process, so it covers them all.
+        import warnings
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", message=".*mismatched devices.*", category=UserWarning
+            )
+            rs.fit(X, y)
         self.model = rs.best_estimator_
         self.predictors = X.columns.tolist()
 
