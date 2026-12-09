@@ -46,9 +46,11 @@ data/
 
 旧传统模型（lasso/ann/rf/xgb）遇到已识别的序列化或 API 不兼容时，记录为 `retrain_incompatible`，使用原 `train{i}.csv` 和保存的 `inner_cv/n_iter` 参数重新拟合，写到 `replacement_baselines/`。例如 sklearn 0.24.1 随机森林缺少新版树节点的 `missing_go_to_left` 字段，会进入这条路径；不修改旧 pickle 的内部结构，也不要求降级服务器环境。能加载并通过验证集试算的模型继续复用，版本警告本身不会触发重训。[sklearn 官方文档](https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations) 不保证跨版本加载兼容；小规模试算也不等于跨版本数值等价证明。
 
+XGBoost 的 `Invalid serialization file`、已识别的旧序列化头/模型格式错误也进入单独补训路径。`XGBoostError` 是 `ValueError` 的子类，必须先于通用 `ValueError` 判断处理；仅匹配异常说明，堆栈中的序列化函数名、CUDA 驱动版本和内存错误不会触发补训。[XGBoost 官方文档](https://xgboost.readthedocs.io/en/stable/tutorials/saving_model.html#a-note-on-backward-compatibility-of-models-and-memory-snapshots) 不保证 pickle 内存快照跨版本兼容。`Invalid serialization file` 本身不能区分旧格式和损坏，因此保留原文件及完整异常供核查。
+
 补训在跨站预训练前完成，避免长时间训练后才发现基线不可用。新模型使用**当前项目实现和搜索空间**；例如 ANN 的实现可能与很早的旧模型不同，不能把补训结果当作旧权重的精确复现。`inventory.csv` 和 manifest 记录原异常，替代模型的 `provenance.json` 记录原文件哈希、训练集哈希、新实现、参数和运行环境。完成摘要统计复用、缺失补训和兼容性补训的数量。
 
-FluxBERT/FluxGPT 已有模型不会因这些兼容性规则自动重训。原训练观测不一致、变量不匹配、文件损坏、数据错误或内存不足仍然报错。`--check` 只列出补训计划，不执行补训。
+FluxBERT/FluxGPT 已有模型不会因这些兼容性规则自动重训。原训练观测不一致、变量不匹配、截断 pickle 等未识别的文件损坏、数据错误或内存不足仍然报错。`--check` 只列出补训计划，不执行补训。
 
 基线显式读取 `args.json` 的 `n_train` 指定的 `model1...modelN.pkl`。残留第 6—10 份等额外文件记入 `ignored_models.csv`，不删除、不加入集成。旧预测表没有可靠的成员指纹，因此用保存的指定模型重新预测一次并缓存；这不重训已有基线，也不覆盖旧预测。
 
@@ -133,3 +135,5 @@ python run_afm.py --smoke
 修复后 **58 项测试通过**。测试构造真实缺少 `missing_go_to_left` 字段的树 pickle，复现 `node array ... incompatible dtype`，验证检查、原划分补训、后续预测和完整流程；重复运行不重训替代模型，原文件哈希/修改时间保持不变。同时覆盖加载成功但验证预测缺少旧 API 属性的情况，以及数据错误、损坏文件、内存异常和序列模型异常不被兜底掩盖。
 
 修复后再次跑通 US-Myb、SE-Deg 的全部 6 类基线及 2 类迁移方法：12 个兼容原模型全部复用，1,024 行集成预测、16 个站点×方法结果，37 个原输入哈希不变。记录在 `data/afm_runs/afm_legacy17_compatibility_smoke_v1/compatibility_verification.json`。该记录为本机 CPU 验证，服务器 CUDA 执行仍由服务器运行确认。
+
+后续 XGBoost 异常分派修复后 **65 项测试通过**。使用真实 `XGBoostError` 类型注入服务器同文加载异常，验证异常子类识别、原训练划分上的实际 XGBoost 补训、预测和重复运行复用；兼容模型和原文件保持不变。另覆盖输入列、CUDA 驱动版本和内存异常不被序列化判断误识别。该测试未使用服务器旧 pickle，服务器 CUDA 运行仍待确认。

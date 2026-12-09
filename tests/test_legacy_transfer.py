@@ -280,22 +280,57 @@ def write_rf_checkpoint(c, site, old_nodes=False):
     return path
 
 
-def test_old_tree_pickle_is_rebuilt_without_overwriting_or_retraining_compatible_models(cohort, monkeypatch):
-    from fluxgapfill.models.models import RandomForest
-    cohort['models'].append('rf')
-    old = write_rf_checkpoint(cohort, 'A-01', old_nodes=True)
-    compatible = write_rf_checkpoint(cohort, 'B-02')
-    with pytest.raises(ValueError, match='node array from the pickle has an incompatible dtype'):
-        lt.load_pickle(old)
+def write_xgb_checkpoint(c, site):
+    from xgboost import XGBRegressor
+    from fluxgapfill.models.models import XGBoost
+    base = Path(c['data']['target_root'])/site
+    train = lt.read_split(base/'training/train1.csv')
+    columns = ['TA_F', 'SW_IN_F', 'WS_F', 'PA_F']
+    obj = XGBoost(predictor_subset=columns, cv=2, n_iter=1)
+    obj.model = XGBRegressor(n_estimators=2, max_depth=2, n_jobs=1, device='cpu').fit(train[columns], train.FCH4)
+    obj.predictors, obj.imputer, obj._dropped_nan_cols = columns, None, []
+    path = base/'models/xgb/meteorological/model1.pkl'
+    lt.save_model(obj, path)
+    atomic_json(path.parent/'args.json', {'inner_cv': 2, 'n_iter': 1})
+    return path
+
+
+@pytest.mark.parametrize('name', ['rf', 'xgb'])
+def test_incompatible_pickle_is_rebuilt_without_overwriting_or_retraining_compatible_models(cohort, monkeypatch, name):
+    from fluxgapfill.models.models import get_model_class
+    cohort['models'].append(name)
+    if name == 'rf':
+        old = write_rf_checkpoint(cohort, 'A-01', old_nodes=True)
+        compatible = write_rf_checkpoint(cohort, 'B-02')
+        with pytest.raises(ValueError, match='node array from the pickle has an incompatible dtype'):
+            lt.load_pickle(old)
+        reason = 'missing_go_to_left'
+    else:
+        from xgboost.core import XGBoostError
+        old = write_xgb_checkpoint(cohort, 'A-01')
+        compatible = write_xgb_checkpoint(cohort, 'B-02')
+        original_load = lt.load_pickle
+
+        def old_snapshot_load(path):
+            if Path(path) == old:
+                # Reproduce the server exception with its real ValueError subclass;
+                # current-version pickles exercise actual replacement/reuse below.
+                raise XGBoostError('Check failed: std::isalpha(header[1]): Invalid serialization file.\n'
+                                   'Stack trace:\nXGBoosterUnserializeFromBuffer')
+            return original_load(path)
+
+        monkeypatch.setattr(lt, 'load_pickle', old_snapshot_load)
+        reason = 'Invalid serialization file'
     before = fingerprints(Path(cohort['data']['target_root']))
     root = run_afm.launch(cohort, check_only=True)
     assert not (root/'replacement_baselines').exists()
     manifest = json.loads((root/'manifest.json').read_text())
-    decision = manifest['baseline_plan']['A-01/meteorological/rf/1']
+    decision = manifest['baseline_plan'][f'A-01/meteorological/{name}/1']
     assert decision['status'] == 'retrain_incompatible' and decision['failed_phase'] == 'load'
-    assert 'missing_go_to_left' in decision['reason']
-    assert manifest['baseline_plan']['B-02/meteorological/rf/1']['status'] == 'reuse'
-    original_fit, trained = RandomForest.fit, []
+    assert reason in decision['reason']
+    assert manifest['baseline_plan'][f'B-02/meteorological/{name}/1']['status'] == 'reuse'
+    cls = get_model_class(name)
+    original_fit, trained = cls.fit, []
 
     def quick_fit(self, x, y):
         trained.append(len(x))
@@ -305,26 +340,42 @@ def test_old_tree_pickle_is_rebuilt_without_overwriting_or_retraining_compatible
         self.param_dist = {'n_estimators': [2], 'max_depth': [2]}
         return original_fit(self, x, y)
 
-    monkeypatch.setattr(RandomForest, 'fit', quick_fit)
+    monkeypatch.setattr(cls, 'fit', quick_fit)
     run_afm.launch(cohort)
     assert len(trained) == 1
-    rebuilt = root/'replacement_baselines/A-01/meteorological/rf/1'
+    rebuilt = root/f'replacement_baselines/A-01/meteorological/{name}/1'
     provenance = json.loads((rebuilt/'provenance.json').read_text())
     assert provenance['original_sha256'] == file_hash(old)
     assert provenance['test_rows_used'] == 0
-    assert 'RandomForestRegressor' in provenance['estimator']
-    assert lt.original_model(cohort, 'B-02', 'meteorological', 'rf', 1, manifest)[1] == compatible
-    prediction_dir = root/'predictions/A-01__meteorological__rf__fold1'
+    assert {'rf': 'RandomForestRegressor', 'xgb': 'XGBRegressor'}[name] in provenance['estimator']
+    assert lt.original_model(cohort, 'B-02', 'meteorological', name, 1, manifest)[1] == compatible
+    prediction_dir = root/f'predictions/A-01__meteorological__{name}__fold1'
     prediction = json.loads((prediction_dir/'predicted.json').read_text())
     assert prediction['model_path'] == str(rebuilt/'model.pkl')
     assert prediction['model_sha256'] == file_hash(rebuilt/'model.pkl')
     assert json.loads((root/'completed.json').read_text())['baseline_status_counts']['retrain_incompatible'] == 1
     assert fingerprints(Path(cohort['data']['target_root'])) == before
     saved = fingerprints(rebuilt)
-    monkeypatch.setattr(RandomForest, 'fit', lambda *a, **kw: pytest.fail('retrained replacement'))
+    monkeypatch.setattr(cls, 'fit', lambda *a, **kw: pytest.fail('retrained replacement'))
     run_afm.launch(cohort)
     assert fingerprints(rebuilt) == saved
     assert fingerprints(Path(cohort['data']['target_root'])) == before
+
+
+@pytest.mark.parametrize('message, expected', [
+    ('Check failed: std::isalpha(header[1]): Invalid serialization file.', True),
+    ('Invalid serialization header', True),
+    ('If you are loading a serialized model (like pickle in Python) generated by an older version', True),
+    ('feature_names mismatch: expected TA_F', False),
+    ('CUDA driver version is insufficient for CUDA runtime version', False),
+    ('CUDA out of memory\nStack trace:\nXGBoosterUnserializeFromBuffer serialization.cc', False),
+])
+def test_xgboost_error_subclass_distinguishes_snapshot_from_data_and_device_errors(message, expected):
+    from xgboost.core import XGBoostError
+    error = XGBoostError(message)
+    assert isinstance(error, ValueError)
+    assert lt.artifact_incompatibility(error) is expected
+    assert not lt.artifact_incompatibility(ValueError(message))
 
 
 def test_old_estimator_api_failure_is_detected_using_validation_features(cohort, monkeypatch):

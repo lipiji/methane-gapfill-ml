@@ -133,8 +133,15 @@ def baseline_key(site, feature, model, fold):
 
 
 def artifact_incompatibility(error):
-    """Recognize old serialization/API failures, not data errors or corrupt files."""
+    """Recognize known artifact loading/API failures, not arbitrary model errors."""
     message = str(error).lower()
+    # XGBoostError inherits ValueError: dispatch before the sklearn-only branch.
+    if type(error).__module__.startswith('xgboost.'):
+        detail = message.split('stack trace:', 1)[0]
+        return any(s in detail for s in ['invalid serialization file', 'invalid serialization header',
+                                        'unsupported model format', 'unknown model format',
+                                        'model format is not supported',
+                                        'loading a serialized model (like pickle in python'])
     if isinstance(error, ValueError):
         return 'node array from the pickle has an incompatible dtype' in message
     if isinstance(error, AttributeError):
@@ -143,8 +150,7 @@ def artifact_incompatibility(error):
         return any((error.name or '').startswith(p) for p in ['sklearn.', 'cuml', 'xgboost'])
     if isinstance(error, (ImportError, TypeError)):
         return any(s in message for s in ['__setstate__', 'unpickle', 'deserialize', 'incompatible'])
-    return (type(error).__module__.startswith('xgboost') and
-            any(s in message for s in ['serialization', 'model format', 'version', 'deserialize']))
+    return False
 
 
 def validation_probe(model, valid):
