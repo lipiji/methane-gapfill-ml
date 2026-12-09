@@ -2,6 +2,8 @@
 
 所有命令在项目根目录（`methane-gapfill-ml/`）下执行。
 
+已跑过原 FluxBERT/FluxGPT 实验时，补充实验运行 `python run_afm.py`，复用原划分和已有模型，见 [当前 AFM 指南](docs/AFM_RUNBOOK.md)。下文是原复现流程的历史说明，部分示例为 10 份划分；实际以站点 `args.json` 为准，不要用覆盖命令重建已有模型对应的数据。
+
 ---
 
 ## 环境安装
@@ -18,7 +20,7 @@ pip install fire tqdm ngboost xgboost scikit-learn python-dateutil pdfplumber
 US-Uaf,US-Los,SE-Deg,FI-Sii,US-Twt,FI-Si2,CA-SCB,NZ-Kop,FI-Lom,JP-Mse,JP-BBY,BR-Npw,US-Tw4,US-WPT,US-Myb,US-Tw1,US-OWC
 ```
 
-原始数据目录：项目下 `data/FLUXNET_CH4/`（FLUXNET-CH4 v1.0，ZIP 与元数据放在一起）。本机和服务器使用相同相对布局；`prepare_data.py` 与 `run_afm.py` 均使用该默认路径，也支持 `AFM_ARCHIVE_ROOT` 覆盖。
+运行数据目录为 `data/<SiteID>/raw.csv`。只有尚未提取数据时，`prepare_data.py` 才需要 `data/FLUXNET_CH4/` 中的 ZIP；已有站点 CSV 可以跳过提取。默认 `run_afm.py` 直接使用 `data/`，不需要 ZIP。
 
 ---
 

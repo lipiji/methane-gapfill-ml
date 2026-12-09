@@ -9,7 +9,7 @@ import sys
 from fluxgapfill.experiments.config import find_metadata
 
 # 本机和服务器保持相同目录结构即可；默认无需修改路径。
-DATA_DIR = os.environ.get('AFM_ARCHIVE_ROOT', 'data/FLUXNET_CH4')
+DATA_DIR = os.environ.get('AFM_DATA_DIR', 'data')
 METADATA_PATH = os.environ.get('AFM_METADATA_PATH', '')  # 通常留空，自动查找
 PROJECT = Path(__file__).resolve().parent
 
@@ -21,13 +21,32 @@ def project_path(value):
 def configuration(args):
     from fluxgapfill.experiments.config import load_config
     from fluxgapfill.experiments.io import code_hash, digest, read_json
+    if args.protocol == 'legacy17':
+        from fluxgapfill.experiments.legacy_transfer import configuration as legacy_configuration
+        overrides = {'data': {}}
+        target = args.target_root or args.data_dir or os.environ.get('AFM_DATA_DIR')
+        if target is None and DATA_DIR != 'data':
+            target = DATA_DIR
+        if target:
+            overrides['data']['target_root'] = str(project_path(target))
+        if args.output_root:
+            overrides['data']['output_root'] = args.output_root
+        if args.device:
+            overrides['execution'] = {'device': args.device}
+        if args.run_id:
+            overrides['run_id'] = args.run_id
+        config = project_path(args.config or 'configs/afm/legacy17.json')
+        c = legacy_configuration(config, overrides, smoke=args.smoke, base_dir=PROJECT)
+        if not Path(c['data']['target_root']).is_dir():
+            raise ValueError(f'数据目录不存在：{c["data"]["target_root"]}')
+        return compatible_run(c, args.run_id)
     if args.config:
         config = args.config
     elif args.smoke:
         config = 'configs/afm/gpu_smoke.json' if args.device == 'cuda' else 'configs/afm/smoke.json'
     else:
         config = 'configs/afm/main.json'
-    directory = project_path(args.data_dir)
+    directory = project_path(args.data_dir or os.environ.get('AFM_ARCHIVE_ROOT', 'data/FLUXNET_CH4'))
     if not directory.is_dir():
         raise ValueError(f'数据目录不存在：{directory}。请修改脚本顶部 DATA_DIR 或传入 --data-dir。')
     metadata = project_path(args.metadata_path) if args.metadata_path else find_metadata(directory)
@@ -43,10 +62,15 @@ def configuration(args):
     if args.run_id:
         overrides['run_id'] = args.run_id
     c = load_config(project_path(config), overrides, base_dir=PROJECT)
+    return compatible_run(c, args.run_id)
+
+
+def compatible_run(c, explicit_run_id):
+    from fluxgapfill.experiments.io import code_hash, digest, read_json
     # Keep everyday reruns simple when the checked-out code/configuration changes.
     # Existing compatible runs retain their exact ID and their completed models.
     manifest_path = Path(c['data']['output_root'])/c['run_id']/'manifest.json'
-    if not args.run_id and manifest_path.exists():
+    if not explicit_run_id and manifest_path.exists():
         previous = read_json(manifest_path)
         fingerprint = code_hash()
         if previous['config_sha256'] != digest(c) or previous['code_sha256'] != fingerprint:
@@ -74,7 +98,7 @@ class Tee:
         return getattr(self.stream, name)
 
 
-def launch(c):
+def launch(c, check_only=False):
     from fluxgapfill.experiments import runner
     from fluxgapfill.experiments.baselines import preflight_optional
     from fluxgapfill.experiments.io import run_lock
@@ -85,6 +109,16 @@ def launch(c):
         with (root/'run.log').open('a', encoding='utf-8') as logfile:
             with redirect_stdout(Tee(sys.stdout, logfile)), redirect_stderr(Tee(sys.stderr, logfile)):
                 try:
+                    if c.get('protocol') == 'legacy17_loso_v1':
+                        from fluxgapfill.experiments.legacy_transfer import run
+                        print(f'17 站原实验复用 + 留一站迁移 | {c["execution"]["device"]}', flush=True)
+                        print(f'数据：{c["data"]["target_root"]}\n结果：{root}', flush=True)
+                        run(c, check_only=check_only)
+                        print(f'{"核对" if check_only else "运行"}完成：{root}', flush=True)
+                        return root
+                    if check_only:
+                        runner.prepare(c)
+                        return root
                     print(f'AFM 一键运行 | {"正式实验" if c["publication"] else "小规模测试"} | {c["execution"]["device"]}', flush=True)
                     print(f'结果目录：{root}', flush=True)
                     print('[1/7] 检查环境', flush=True)
@@ -109,10 +143,13 @@ def launch(c):
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description='一条命令完成 AFM 训练、评估和出图；中断后重跑原命令续跑。')
-    p.add_argument('--data-dir', default=DATA_DIR, help='包含源站 ZIP 和元数据 CSV 的目录')
+    p.add_argument('--protocol', choices=['legacy17', 'external'], default='legacy17',
+                   help='默认复用原 17 站划分和模型；external 保留之前的外部 ZIP 实验')
+    p.add_argument('--data-dir', help='默认 data，直接包含站点目录；external 模式下为 ZIP 目录')
+    p.add_argument('--check', action='store_true', help='只核对数据、划分和已有模型，不启动训练')
     p.add_argument('--smoke', action='store_true', help='本机小数据测试；默认正式 GPU 实验')
     p.add_argument('--device', choices=['cpu', 'cuda'], help='小测试默认 CPU，正式实验默认 CUDA')
-    p.add_argument('--metadata-path', default=METADATA_PATH, help='可选；默认从 data-dir 自动识别')
+    p.add_argument('--metadata-path', default=METADATA_PATH, help='仅 external 协议使用；默认从 ZIP 目录识别')
     p.add_argument('--target-root', help='可选；默认使用仓库 data 下的目标站 raw.csv')
     p.add_argument('--output-root', help='可选；默认 data/afm_runs')
     p.add_argument('--config', help='可选；自定义实验 JSON')
@@ -130,7 +167,7 @@ def main(argv=None):
     os.chdir(PROJECT)
     try:
         c = configuration(args)
-        launch(c)
+        launch(c, check_only=args.check)
     except KeyboardInterrupt:
         print('\n已中断。重新运行相同命令即可从已保存的进度继续。', file=sys.stderr)
         return 130

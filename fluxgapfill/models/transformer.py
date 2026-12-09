@@ -432,7 +432,7 @@ class _FluxSeqBase(BaseModel):
             static, values, flags = (torch.as_tensor(a, device=device) for a in arrays)
             return self.forward_windows(static, values, flags.bool()).cpu().numpy()
 
-    def fit(self, X, y, sampling_pmf=None):
+    def fit(self, X, y, sampling_pmf=None, device=None, checkpoint=None):
         import torch
 
         if sampling_pmf is None:
@@ -480,12 +480,13 @@ class _FluxSeqBase(BaseModel):
         static_tr, fv_tr, ob_tr = self._gather_window(idx_tr, steps, Xmet, fch4n, obs)
         static_val, fv_val, ob_val = self._gather_window(idx_val, steps, Xmet, fch4n, obs)
 
-        self.initialize_network(Xmet.shape[1], 'cuda' if torch.cuda.is_available() else 'cpu')
+        self.initialize_network(Xmet.shape[1], device or ('cuda' if torch.cuda.is_available() else 'cpu'))
 
         self._train_loop(
             static_tr, fv_tr, ob_tr,
             static_val, fv_val, ob_val,
             sampling_pmf,
+            checkpoint=checkpoint,
         )
         return self
 
@@ -497,17 +498,13 @@ class _FluxSeqBase(BaseModel):
         return torch.cat([static, fch4_in, flag], dim=-1)
 
     def _train_loop(self, static_tr, fv_tr, ob_tr,
-                    static_val, fv_val, ob_val, sampling_pmf):
+                    static_val, fv_val, ob_val, sampling_pmf,
+                    checkpoint=None, stop_after_epoch=None):
         import torch
 
         dev = self._device
-        static_tr_t = torch.from_numpy(static_tr)
-        fv_tr_t = torch.from_numpy(fv_tr)
-        ob_tr_t = torch.from_numpy(ob_tr)
-
-        static_val_t = torch.from_numpy(static_val).to(dev)
-        fv_val_t = torch.from_numpy(fv_val).to(dev)
-        ob_val_t = torch.from_numpy(ob_val).to(dev)
+        # Accept both the original arrays and lazy, site-separated windows.
+        # Materialize one batch at a time, including validation, to bound memory.
         T = static_tr.shape[1]
         cpos = self._center_pos
 
@@ -524,25 +521,52 @@ class _FluxSeqBase(BaseModel):
         best_val = float('inf')
         best_state = None
         no_improve = 0
+        first_epoch = 0
+        history = []
+        if checkpoint is not None:
+            from pathlib import Path
+            from fluxgapfill.experiments.network import load_torch, save_torch
+            checkpoint = Path(checkpoint)
+            if checkpoint.exists():
+                saved = load_torch(checkpoint)
+                self.net_.load_state_dict(saved['model'])
+                opt.load_state_dict(saved['optimizer'])
+                warmup_sched.load_state_dict(saved['warmup_scheduler'])
+                plateau_sched.load_state_dict(saved['plateau_scheduler'])
+                rng.bit_generator.state = saved['mask_rng']
+                torch.set_rng_state(saved['torch_rng'])
+                if dev.type == 'cuda' and saved['cuda_rng'] is not None:
+                    torch.cuda.set_rng_state_all(saved['cuda_rng'])
+                first_epoch = saved['epoch'] + 1
+                best_val, best_state = saved['best_val'], saved['best_model']
+                no_improve, history = saved['no_improve'], saved['history']
+                if saved['complete']:
+                    self.net_.load_state_dict(best_state)
+                    return history
 
         cap = self.max_windows_per_epoch
-        for epoch in range(self.epochs):
+        for epoch in range(first_epoch, self.epochs):
             self.net_.train()
-            perm = np.random.default_rng(epoch).permutation(n_tr)
-            if cap is not None and cap < n_tr:
-                perm = perm[:cap]
+            if hasattr(static_tr, 'epoch_indices'):
+                perm = static_tr.epoch_indices(epoch, cap)
+            else:
+                perm = np.random.default_rng(epoch).permutation(n_tr)
+                if cap is not None and cap < n_tr:
+                    perm = perm[:cap]
+            train_loss, updates = 0., 0
             for start in range(0, len(perm), self.batch_size):
                 bidx = perm[start:start + self.batch_size]
-                static_b = static_tr_t[bidx].to(dev)
-                fv_b = fv_tr_t[bidx].to(dev)
-                ob_b = ob_tr_t[bidx].to(dev)
+                static_b = torch.from_numpy(static_tr[bidx]).to(dev)
+                fv_b = torch.from_numpy(fv_tr[bidx]).to(dev)
+                ob_b = torch.from_numpy(ob_tr[bidx]).to(dev)
                 B = static_b.shape[0]
 
                 # Build mask: centre always hidden, plus random consecutive runs.
                 to_mask = np.zeros((B, T), dtype=bool)
                 to_mask[:, cpos] = True
                 for b in range(B):
-                    to_mask[b] |= _sample_gap_mask(T, sampling_pmf, self.mask_ratio, rng)
+                    pmf = sampling_pmf(int(bidx[b])) if callable(sampling_pmf) else sampling_pmf
+                    to_mask[b] |= _sample_gap_mask(T, pmf, self.mask_ratio, rng)
                 to_mask_t = torch.from_numpy(to_mask).to(dev)
 
                 ob_bool = ob_b.bool()
@@ -559,16 +583,19 @@ class _FluxSeqBase(BaseModel):
                 loss.backward()
                 nn.utils.clip_grad_norm_(self.net_.parameters(), 1.0)
                 opt.step()
+                train_loss += float(loss.detach().cpu())
+                updates += 1
 
             # Validation: mask only the centre (matches inference).
             self.net_.eval()
             with torch.no_grad():
                 val_sq = 0.0
                 val_cnt = 0
-                for vs in range(0, len(static_val_t), self.batch_size):
-                    sb = static_val_t[vs:vs + self.batch_size]
-                    fb = fv_val_t[vs:vs + self.batch_size]
-                    obb = ob_val_t[vs:vs + self.batch_size].bool()
+                for vs in range(0, len(static_val), self.batch_size):
+                    sl = slice(vs, vs + self.batch_size)
+                    sb = torch.from_numpy(static_val[sl]).to(dev)
+                    fb = torch.from_numpy(fv_val[sl]).to(dev)
+                    obb = torch.from_numpy(ob_val[sl]).to(dev).bool()
                     prov = obb.clone()
                     prov[:, cpos] = False
                     pred = self.forward_windows(sb, fb, prov)[:, cpos]
@@ -587,21 +614,38 @@ class _FluxSeqBase(BaseModel):
 
             if val_loss < best_val:
                 best_val = val_loss
-                best_state = {k: v.clone() for k, v in self.net_.state_dict().items()}
+                best_state = {k: v.detach().cpu().clone() for k, v in self.net_.state_dict().items()}
                 no_improve = 0
             else:
                 no_improve += 1
-                if no_improve >= self.patience:
-                    break
+            if not np.isfinite(val_loss):
+                raise ValueError('Non-finite sequence validation loss')
+            history.append({'epoch': epoch + 1, 'updates': updates,
+                            'train_mse': train_loss / max(1, updates), 'validation_mse': val_loss})
+            complete = epoch + 1 == self.epochs or no_improve >= self.patience
+            if checkpoint is not None:
+                save_torch(checkpoint, {
+                    'model': self.net_.state_dict(), 'optimizer': opt.state_dict(),
+                    'warmup_scheduler': warmup_sched.state_dict(),
+                    'plateau_scheduler': plateau_sched.state_dict(),
+                    'mask_rng': rng.bit_generator.state, 'torch_rng': torch.get_rng_state(),
+                    'cuda_rng': torch.cuda.get_rng_state_all() if dev.type == 'cuda' else None,
+                    'epoch': epoch, 'best_val': best_val, 'best_model': best_state,
+                    'no_improve': no_improve, 'history': history, 'complete': complete})
+                print(f'  {checkpoint.parent.name}: epoch {epoch + 1}/{self.epochs}, '
+                      f'validation MSE={val_loss:.5g}', flush=True)
+            if complete or (stop_after_epoch is not None and epoch + 1 >= stop_after_epoch):
+                break
 
         if best_state is not None:
             self.net_.load_state_dict(best_state)
+        return history
 
     # ------------------------------------------------------------------
     # Inference
     # ------------------------------------------------------------------
 
-    def predict(self, X) -> np.ndarray:
+    def predict(self, X, query_indices=None) -> np.ndarray:
         """Fill FCH4 at the rows of X using stored training anchors as context.
 
         The query rows are merged with the training observations on the real
@@ -615,6 +659,12 @@ class _FluxSeqBase(BaseModel):
         nq = len(q_steps)
         if nq == 0:
             return np.array([], dtype=np.float32)
+        selected = np.arange(nq) if query_indices is None else np.asarray(query_indices)
+        if selected.ndim != 1 or (len(selected) and not np.issubdtype(selected.dtype, np.integer)):
+            raise ValueError('query_indices must be a one-dimensional integer array')
+        selected = selected.astype(np.int64)
+        if len(np.unique(selected)) != len(selected) or np.any((selected < 0) | (selected >= nq)):
+            raise ValueError('query_indices must be unique and within X')
 
         n_tr = len(self._seq_steps)
 
@@ -639,11 +689,14 @@ class _FluxSeqBase(BaseModel):
         s_id = all_id[order]
 
         n = len(s_steps)
-        q_pos = np.where(s_id >= 0)[0]        # positions of queries in sorted seq
+        # Subset computation retains ALL query rows as hidden context, unlike
+        # passing a shortened X, which would change the original windows.
+        q_pos = np.where(np.isin(s_id, selected))[0]
         q_rowid = s_id[q_pos]                 # original query indices
 
         # Migrate model to the current device (handles CPU<->GPU host changes).
-        target = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+        target = torch.device(getattr(self, '_prediction_device', None)
+                              or ('cuda' if torch.cuda.is_available() else 'cpu'))
         actual = next(self.net_.parameters()).device
         if actual != target:
             self.net_ = self.net_.to(target)
@@ -651,7 +704,7 @@ class _FluxSeqBase(BaseModel):
         cpos = self._center_pos
 
         self.net_.eval()
-        out = np.empty(nq, dtype=np.float32)
+        out = np.full(nq, np.nan, dtype=np.float32)
         with torch.no_grad():
             for start in range(0, len(q_pos), self.batch_size):
                 centers = q_pos[start:start + self.batch_size]
@@ -666,7 +719,7 @@ class _FluxSeqBase(BaseModel):
                 pred = self.forward_windows(static_t, fv_t, provided)[:, cpos]
                 out[q_rowid[start:start + len(centers)]] = pred.cpu().numpy()
 
-        return out * self._y_std + self._y_mean
+        return out[selected] * self._y_std + self._y_mean
 
     # ------------------------------------------------------------------
     # Serialisation

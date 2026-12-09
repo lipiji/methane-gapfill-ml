@@ -1,0 +1,16 @@
+{
+  "protocol": "legacy17_loso_v1",
+  "run_id": "afm_legacy17_met_v1",
+  "publication": true,
+  "data": {"target_root": "data", "output_root": "data/afm_runs"},
+  "features": ["meteorological"],
+  "models": ["lasso", "ann", "rf", "xgb", "bert", "gpt"],
+  "training": {
+    "source_epochs": 30,
+    "source_windows_per_epoch": 8192,
+    "source_validation_per_site": 256,
+    "source_patience": 10,
+    "batch_size": 128
+  },
+  "execution": {"device": "cuda", "threads": 4}
+}

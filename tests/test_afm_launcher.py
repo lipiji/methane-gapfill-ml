@@ -21,7 +21,7 @@ def test_defaults_and_compatible_run_reuse(tmp_path, monkeypatch):
     monkeypatch.chdir(run_afm.PROJECT)
     meta = tmp_path/'metadata.csv'
     meta.touch()
-    args = run_afm.parse_args(['--smoke', '--data-dir', str(tmp_path), '--metadata-path', str(meta),
+    args = run_afm.parse_args(['--protocol', 'external', '--smoke', '--data-dir', str(tmp_path), '--metadata-path', str(meta),
                               '--output-root', str(tmp_path/'outputs')])
     c = run_afm.configuration(args)
     assert not c['publication'] and c['execution']['device'] == 'cpu'
@@ -55,7 +55,7 @@ def test_relative_layout_moves_with_project_and_ignores_launch_directory(tmp_pat
         metadata = archive/'FLX_AA-Flx_CH4-META_example.csv'
         metadata.touch()
         monkeypatch.setattr(run_afm, 'PROJECT', project)
-        c = run_afm.configuration(run_afm.parse_args(['--config', str(config)]))
+        c = run_afm.configuration(run_afm.parse_args(['--protocol', 'external', '--config', str(config)]))
         assert Path(c['data']['archive_root']) == archive
         assert Path(c['data']['metadata_path']) == metadata
         assert Path(c['data']['target_root']) == project/'data'
