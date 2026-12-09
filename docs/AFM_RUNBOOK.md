@@ -18,7 +18,7 @@ python run_afm.py --smoke --device cuda
 python run_afm.py
 ```
 
-`--check` 不训练、不预测，也不要求 GPU 可用。已有环境可继续使用；若缺少新增依赖，可安装 `requirements-afm.txt`。加载旧 pickle 应尽量保持原 sklearn/PyTorch 版本，不要为新入口盲目升级原环境。
+`--check` 不训练、不进行测试集评估，也不要求 GPU 可用；对传统旧模型做少量原验证集协变量预测，提前发现旧 API 不兼容。已有环境可继续使用；若缺少新增依赖，可安装 `requirements-afm.txt`。
 
 ## 现有文件和复用范围
 
@@ -44,6 +44,12 @@ data/
 
 原划分不重新生成。`run_all.sh` 的覆盖参数不参与新入口。原模型、预测、`scale.json`、年度填补结果均只读。缺失基线使用原模型类和原训练集补训，保存到新 run 的 `missing_baselines/`；缺少原划分则停止并指出文件，不拿旧模型配重新生成的划分。
 
+旧传统模型（lasso/ann/rf/xgb）遇到已识别的序列化或 API 不兼容时，记录为 `retrain_incompatible`，使用原 `train{i}.csv` 和保存的 `inner_cv/n_iter` 参数重新拟合，写到 `replacement_baselines/`。例如 sklearn 0.24.1 随机森林缺少新版树节点的 `missing_go_to_left` 字段，会进入这条路径；不修改旧 pickle 的内部结构，也不要求降级服务器环境。能加载并通过验证集试算的模型继续复用，版本警告本身不会触发重训。[sklearn 官方文档](https://scikit-learn.org/stable/model_persistence.html#security-maintainability-limitations) 不保证跨版本加载兼容；小规模试算也不等于跨版本数值等价证明。
+
+补训在跨站预训练前完成，避免长时间训练后才发现基线不可用。新模型使用**当前项目实现和搜索空间**；例如 ANN 的实现可能与很早的旧模型不同，不能把补训结果当作旧权重的精确复现。`inventory.csv` 和 manifest 记录原异常，替代模型的 `provenance.json` 记录原文件哈希、训练集哈希、新实现、参数和运行环境。完成摘要统计复用、缺失补训和兼容性补训的数量。
+
+FluxBERT/FluxGPT 已有模型不会因这些兼容性规则自动重训。原训练观测不一致、变量不匹配、文件损坏、数据错误或内存不足仍然报错。`--check` 只列出补训计划，不执行补训。
+
 基线显式读取 `args.json` 的 `n_train` 指定的 `model1...modelN.pkl`。残留第 6—10 份等额外文件记入 `ignored_models.csv`，不删除、不加入集成。旧预测表没有可靠的成员指纹，因此用保存的指定模型重新预测一次并缓存；这不重训已有基线，也不覆盖旧预测。
 
 首次核对包括真值对齐、划分无交叉、观测覆盖完整、序列模型训练锚点和输入变换与原训练 CSV 一致。续跑检查输入和完成产物的哈希。
@@ -64,13 +70,15 @@ data/
 
 窗口仍为排序后序列位置，默认 64 个位置，不等同于连续 32 小时。原内部训练和验证窗口的上下文可重叠，这一语义没有改称严格时间外推验证。
 
-当前 17 站 × 5 份划分 × 单气象组：复用 **510 个基线文件**，新增 **170 个预训练任务 + 170 个适配任务**，输出 **680 份单模型预测**，汇总 **136 个站点×方法结果**。已完成的新任务会跳过。
+当前 17 站 × 5 份划分 × 单气象组：检查 **510 个基线任务**，兼容文件复用，缺失或不兼容的传统模型单独补训；新增 **170 个预训练任务 + 170 个适配任务**，输出 **680 份单模型预测**，汇总 **136 个站点×方法结果**。已完成的新任务会跳过。
 
 配置还接受 `temporal`、`knox`，但要求实际输入列和网络结构跨站一致。`all` 输入空间随站点变化，当前入口明确拒绝，不能把含义不同的列强行迁移。
 
 ## 续跑和配置
 
 再次执行相同命令即可。新增任务在 epoch 结束时原子保存网络、最佳状态、优化器、两种调度器和随机状态。epoch 中间中断会重做该 epoch；完成任务和预测核验后跳过。
+
+传统基线的补训按完整模型任务保存；中途打断该模型会重新拟合它，已完成的其他模型不会重训。序列模型仍按 epoch 恢复。
 
 默认输出 `data/afm_runs/afm_legacy17_met_v1/`。代码或配置改变时，未显式指定 run ID 的入口自动选新目录。原数据或模型改变时拒绝混用，需使用新的 `--run-id`；依赖版本改变需恢复原环境或换 run ID。硬退出可能留下 `.lock`，确认无其他运行进程后才移除。
 
@@ -98,6 +106,7 @@ python run_afm.py --smoke
 | `source_pools.json`、`sources/*/provenance.json` | 源站列表及训练标签范围 |
 | `sources/`、`adapted/` | 各站、模型、划分的 checkpoint、溯源和学习曲线 |
 | `missing_baselines/` | 原实验缺失的基线；已有文件不重复训练 |
+| `replacement_baselines/` | 因版本/API 不兼容而重新拟合的传统基线及溯源记录；原文件保留 |
 | `predictions/`、`ensemble_predictions.parquet` | 单模型和指定成员集成预测 |
 | `metrics_by_site_gap.csv`、`metrics_by_gap.csv` | 总体、缺口长度分组和逐缺口误差 |
 | `paired_comparisons.csv` | 预训练减原基线 MAE、胜站数、站点 bootstrap 区间、Wilcoxon/Holm |
@@ -118,3 +127,9 @@ python run_afm.py --smoke
 - 默认 CPU smoke 完成 4 个源站预训练、4 个适配、8 个预测任务和 5 类图。重复运行后 56 个训练/预测文件的哈希及修改时间不变，21 个被读取的原输入哈希不变。
 - 扩大真实小测试覆盖全部 6 类原基线及 2 类迁移方法：US-Myb、SE-Deg 各第 1 份，16 个预测任务、1,024 行有限集成预测、5 类图，37 个原输入哈希不变。
 - 记录位于忽略目录 `data/afm_runs/afm_legacy17_smoke_v1/reuse_verification.json`、`afm_legacy17_allmodels_smoke_v1/real_data_verification.json`、`legacy17_original_regression.json`。本机 sklearn 与旧 pickle 保存版本不同，存在版本提示；以上是 CPU 逻辑验证，服务器请沿用原环境完成 CUDA smoke。正式 GPU 训练尚未执行。
+
+### 旧传统模型兼容性修复
+
+修复后 **58 项测试通过**。测试构造真实缺少 `missing_go_to_left` 字段的树 pickle，复现 `node array ... incompatible dtype`，验证检查、原划分补训、后续预测和完整流程；重复运行不重训替代模型，原文件哈希/修改时间保持不变。同时覆盖加载成功但验证预测缺少旧 API 属性的情况，以及数据错误、损坏文件、内存异常和序列模型异常不被兜底掩盖。
+
+修复后再次跑通 US-Myb、SE-Deg 的全部 6 类基线及 2 类迁移方法：12 个兼容原模型全部复用，1,024 行集成预测、16 个站点×方法结果，37 个原输入哈希不变。记录在 `data/afm_runs/afm_legacy17_compatibility_smoke_v1/compatibility_verification.json`。该记录为本机 CPU 验证，服务器 CUDA 执行仍由服务器运行确认。

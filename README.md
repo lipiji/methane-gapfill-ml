@@ -6,9 +6,11 @@ AFM 补充实验一键运行（自动训练、评估、出图，中断后原命�
 python run_afm.py
 ```
 
-直接使用现有 `data/<SiteID>/` 中的原始数据、训练/验证/测试划分和已保存模型，不需要 ZIP 或元数据。默认复用 17 站原气象变量组的基线，只补做留一站跨站预训练及适配，新结果写到 `data/afm_runs/`。只检查用 `python run_afm.py --check`，本机小测试用 `python run_afm.py --smoke`。详见 [AFM 运行指南](docs/AFM_RUNBOOK.md)。
+直接使用现有 `data/<SiteID>/` 中的原始数据、训练/验证/测试划分和已保存模型，不需要 ZIP 或元数据。默认复用 17 站原气象变量组的可用基线，补齐缺失或不兼容的模型，并新增留一站跨站预训练及适配，新结果写到 `data/afm_runs/`。只检查用 `python run_afm.py --check`，本机小测试用 `python run_afm.py --smoke`。详见 [AFM 运行指南](docs/AFM_RUNBOOK.md)。
 
 新增训练和预测继续调用 `fluxgapfill/models/transformer.py` 的 **FluxBERT / FluxGPT** 原训练循环、预处理、窗口和预测方法。已有模型按原 `n_train` 指定的文件加载，忽略额外旧模型，新增训练按 epoch 恢复。此前要求 ZIP 的外部协议保留为 `--protocol external`；旧 `train/test/gapfill` 入口继续可用。
+
+传统基线若因旧 sklearn 等版本/API 不兼容而不能加载或预测，会按原训练划分补训到新结果目录并记录原因；兼容模型继续复用，原文件保留。`--check` 可只查看这份计划。
 
 Python codebase for [our manuscript](https://authors.elsevier.com/a/1dNxrcFXJZ1gC) "Gap-filling eddy covariance methane fluxes: Comparison of machine learning model predictions and uncertainties at FLUXNET-CH4 wetlands".
 

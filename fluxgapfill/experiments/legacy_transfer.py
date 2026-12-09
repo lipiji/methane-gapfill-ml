@@ -128,6 +128,62 @@ def load_pickle(path):
     return obj
 
 
+def baseline_key(site, feature, model, fold):
+    return f'{site}/{feature}/{model}/{fold}'
+
+
+def artifact_incompatibility(error):
+    """Recognize old serialization/API failures, not data errors or corrupt files."""
+    message = str(error).lower()
+    if isinstance(error, ValueError):
+        return 'node array from the pickle has an incompatible dtype' in message
+    if isinstance(error, AttributeError):
+        return 'has no attribute' in message or "can't get attribute" in message
+    if isinstance(error, ModuleNotFoundError):
+        return any((error.name or '').startswith(p) for p in ['sklearn.', 'cuml', 'xgboost'])
+    if isinstance(error, (ImportError, TypeError)):
+        return any(s in message for s in ['__setstate__', 'unpickle', 'deserialize', 'incompatible'])
+    return (type(error).__module__.startswith('xgboost') and
+            any(s in message for s in ['serialization', 'model format', 'version', 'deserialize']))
+
+
+def validation_probe(model, valid):
+    """Exercise old preprocessing/estimator APIs using validation covariates only."""
+    x = valid.drop(columns='FCH4')
+    indices = list(np.linspace(0, len(x)-1, min(16, len(x)), dtype=int))
+    for column in x:
+        missing = np.flatnonzero(x[column].isna().to_numpy())
+        if len(missing):
+            indices.append(int(missing[0]))
+    probe = x.iloc[np.unique(indices)]
+    prediction = np.asarray(model.predict(probe))
+    if prediction.shape != (len(probe),) or not np.isfinite(prediction).all():
+        raise ValueError('Invalid baseline validation probe predictions')
+
+
+def inspect_baseline(path, name, predictors, valid):
+    from fluxgapfill.models import get_model_class
+    expected = get_model_class(name)  # Missing current dependencies must fail here.
+    for phase in ['load', 'validation_predict']:
+        try:
+            if phase == 'load':
+                obj = load_pickle(path)
+            elif name not in ['bert', 'gpt']:
+                validation_probe(obj, valid)
+        except Exception as error:
+            if name not in ['lasso', 'ann', 'rf', 'xgb'] or not artifact_incompatibility(error):
+                raise
+            return None, {'status': 'retrain_incompatible', 'reason': str(error),
+                          'error_type': type(error).__name__, 'failed_phase': phase}
+        if phase == 'load':
+            # A wrong model/input schema is not a version-compatibility fallback.
+            if type(obj) is not expected:
+                raise ValueError(f'Wrong model class: {path}')
+            if list(obj.predictor_subset) != predictors:
+                raise ValueError(f'{path}: predictor definition differs from the original group file')
+    return obj, {'status': 'reuse', 'reason': '', 'error_type': '', 'failed_phase': ''}
+
+
 def verify_sequence(model, train, valid, test, name):
     from fluxgapfill.models.transformer import FluxBERT, FluxGPT, _timestamps_to_steps
     if type(model) not in [FluxBERT, FluxGPT]:
@@ -156,7 +212,7 @@ def prepare(c):
     signature = {'config_sha256': digest(c), 'code_sha256': code_hash()}
     if previous and any(previous[k] != v for k, v in signature.items()):
         raise ValueError('Code/configuration changed; use a new --run-id')
-    inputs, folds, inventory, ignored = {}, {}, [], []
+    inputs, folds, inventory, ignored, baseline_plan = {}, {}, [], [], {}
 
     def track(path):
         if not path.is_file():
@@ -197,25 +253,29 @@ def prepare(c):
             for feature in c['features']:
                 for model in c['models']:
                     path = base/'models'/model/feature/f'model{fold}.pkl'
+                    key = baseline_key(site, feature, model, fold)
+                    decision = {'status': 'train_missing', 'reason': 'original model file absent',
+                                'error_type': '', 'failed_phase': ''}
                     if path.exists():
                         track(path)
                         if not previous:
-                            from fluxgapfill.models import get_model_class
-                            obj = load_pickle(path)
-                            if type(obj) is not get_model_class(model):
-                                raise ValueError(f'Wrong model class: {path}')
-                            if list(obj.predictor_subset) != predictor_lists[feature]:
-                                raise ValueError(f'{path}: predictor definition differs from the original group file')
+                            obj, decision = inspect_baseline(path, model, predictor_lists[feature], valid)
+                            if decision['status'] == 'retrain_incompatible':
+                                print(f'  {key}: 旧模型不兼容，将在新目录补训 '
+                                      f'({decision["failed_phase"]}: {decision["error_type"]})', flush=True)
+                        else:
+                            decision = previous['baseline_plan'][key]
                         if model in ['bert', 'gpt'] and not previous:
                             verify_sequence(obj, train, valid, test, str(path))
                             if type(obj).__name__ != {'bert': 'FluxBERT', 'gpt': 'FluxGPT'}[model]:
                                 raise ValueError(f'Wrong model class: {path}')
-                            key = f'{feature}/{model}'
-                            if key in specifications and specifications[key] != spec(obj):
+                            schema_key = f'{feature}/{model}'
+                            if schema_key in specifications and specifications[schema_key] != spec(obj):
                                 raise ValueError(f'{path}: incompatible source/target network or feature columns')
-                            specifications[key] = spec(obj)
+                            specifications[schema_key] = spec(obj)
+                    baseline_plan[key] = decision
                     inventory.append({'site': site, 'feature': feature, 'model': model, 'fold': fold,
-                                      'status': 'reuse' if path.exists() else 'train_missing', 'path': str(path)})
+                                      **decision, 'path': str(path)})
         if (base/'gap_dist.npy').exists():
             track(base/'gap_dist.npy')
         for feature in c['features']:
@@ -234,7 +294,7 @@ def prepare(c):
             raise ValueError('Original data/models changed; use a new --run-id, do not mix prior results')
         return previous
     manifest = {**signature, 'config': c, 'input_sha256': inputs, 'folds': folds,
-                'model_specs': specifications, 'environment': environment(),
+                'model_specs': specifications, 'environment': environment(), 'baseline_plan': baseline_plan,
                 'protocol': 'Original train/valid/test; per-target exclusion; sources use corresponding train fold only',
                 'spatial_exclusion': 'site ID only, not 50 km independent external sources',
                 'uncertainty': 'point metrics only; no test-fitted scale reused as independent calibration'}
@@ -336,11 +396,16 @@ def save_model(model, path):
     os.replace(tmp, path)
 
 
-def original_model(c, site, feature, model, fold):
+def original_model(c, site, feature, model, fold, manifest=None):
     old = Path(c['data']['target_root'])/site/'models'/model/feature/f'model{fold}.pkl'
-    if old.exists():
+    if manifest is None and (root_for(c)/'manifest.json').exists():
+        manifest = read_json(root_for(c)/'manifest.json')
+    decision = (manifest or {}).get('baseline_plan', {}).get(baseline_key(site, feature, model, fold), {})
+    incompatible = decision.get('status') == 'retrain_incompatible'
+    if old.exists() and not incompatible:
         return load_pickle(old), old
-    directory = root_for(c)/'missing_baselines'/site/feature/model/str(fold)
+    category = 'replacement_baselines' if incompatible else 'missing_baselines'
+    directory = root_for(c)/category/site/feature/model/str(fold)
     path = directory/'model.pkl'
     if not completed(directory):
         from fluxgapfill.models import get_model_class
@@ -353,7 +418,7 @@ def original_model(c, site, feature, model, fold):
         torch.manual_seed(seed_for(c['training']['seed'], site, model, feature, fold))
         obj = get_model_class(model)(predictor_subset=predictors, cv=args.get('inner_cv', 3),
                                     n_iter=args.get('n_iter', 10), inner_n_jobs=1)
-        print(f'  补训缺失基线 {site}/{feature}/{model}/{fold}', flush=True)
+        print(f'  补训{"不兼容" if incompatible else "缺失"}基线 {site}/{feature}/{model}/{fold}', flush=True)
         if model in ['bert', 'gpt']:
             if c['training']['target_epochs'] is not None:
                 obj.epochs = c['training']['target_epochs']
@@ -363,8 +428,20 @@ def original_model(c, site, feature, model, fold):
         else:
             np.random.seed(seed_for(c['training']['seed'], site, model, feature, fold))
             obj.fit(train, train.FCH4)
+            validation_probe(obj, read_split(data/'training'/f'valid{fold}.csv'))
         save_model(obj, path)
-        mark_complete(directory, [path])
+        estimator = getattr(obj, 'model', None)
+        atomic_json(directory/'provenance.json', {
+            'status': decision.get('status', 'train_missing'), 'reason': decision.get('reason', 'original model file absent'),
+            'original_path': str(old), 'original_sha256': file_hash(old) if old.exists() else None,
+            'training_path': str(data/'training'/f'train{fold}.csv'),
+            'training_sha256': file_hash(data/'training'/f'train{fold}.csv'),
+            'implementation': f'{type(obj).__module__}.{type(obj).__name__}',
+            'estimator': f'{type(estimator).__module__}.{type(estimator).__name__}',
+            'inner_cv': obj.cv, 'n_iter': obj.n_iter,
+            'environment': environment(), 'test_rows_used': 0,
+            'note': 'Fresh fit with current project implementation/search space on original train fold; not old weights.'})
+        mark_complete(directory, [path, directory/'provenance.json'])
     return load_pickle(path), path
 
 
@@ -374,7 +451,7 @@ def transfer(c, manifest):
         for model in ['bert', 'gpt']:
             for fold in next(iter(manifest['folds'].values())):
                 # CPU-held fitted preprocessors/anchors reused; weights are reset below.
-                originals = {s: original_model(c, s, feature, model, fold)[0]
+                originals = {s: original_model(c, s, feature, model, fold, manifest)[0]
                              for s in c['data']['target_sites']}
                 first = next(iter(originals.values()))
                 if any(spec(v) != spec(first) for v in originals.values()):
@@ -449,7 +526,7 @@ def predict(c, manifest):
                         path = source/'model.pkl'
                         obj = load_pickle(path)
                     else:
-                        obj, path = original_model(c, site, feature, name, fold)
+                        obj, path = original_model(c, site, feature, name, fold, manifest)
                     if base_name in ['bert', 'gpt']:
                         obj._prediction_device = c['execution']['device']
                         # Batch size affects memory, not the sequence/query context.
@@ -481,7 +558,14 @@ def run(c, check_only=False):
     if check_only:
         print(f'核对完成：{root_for(c)/"inventory.csv"}', flush=True)
         return root_for(c)
-    print('[2/4] 留一站预训练及目标站适配（复用已完成任务）', flush=True)
+    print('[2/4] 补齐基线、留一站预训练及适配（复用已完成任务）', flush=True)
+    for site in c['data']['target_sites']:
+        for feature in c['features']:
+            for model in c['models']:
+                for fold in manifest['folds'][site]:
+                    decision = manifest['baseline_plan'][baseline_key(site, feature, model, fold)]
+                    if decision['status'] != 'reuse':
+                        original_model(c, site, feature, model, fold, manifest)
     transfer(c, manifest)
     print('[3/4] 原测试集预测（加载指定份数的已有基线）', flush=True)
     predict(c, manifest)

@@ -132,10 +132,14 @@ def report(c, manifest):
         n_points=('truth', 'size'), n_gaps=('gap_id', 'nunique')).reset_index()
     atomic_frame(support, root/'gap_support.csv')
     figures(metrics, support, c, root)
+    decisions = list(manifest.get('baseline_plan', {}).values())
+    baseline_counts = {status: sum(row['status'] == status for row in decisions)
+                       for status in ['reuse', 'train_missing', 'retrain_incompatible']}
     atomic_json(root/'completed.json', {'protocol': c['protocol'], 'publication': c['publication'],
         'sites': c['data']['target_sites'], 'folds': manifest['folds'], 'ensemble_rows': len(points),
         'site_model_metrics': int((metrics.gap_bin == 'all').sum()),
-        'original_files_written': 0, 'calibration': 'not performed; point comparison only',
+        'original_files_written': 0, 'baseline_status_counts': baseline_counts,
+        'calibration': 'not performed; point comparison only',
         'gap_definition': 'unavailable runs in raw grid after hiding all original test queries; includes natural missingness',
         'limitations': ['site-ID exclusion, not geographic independence',
                         'extra source training compute is not matched to reused baselines',
@@ -144,7 +148,10 @@ def report(c, manifest):
                         'old baseline random training seeds may be unrecorded; folds are ensemble members, not independent sites']})
     (root/'REPORT.txt').write_text(
         f'Protocol: {c["protocol"]}\nSmoke: {not c["publication"]}\n'
-        'Original split files, predictor definitions and saved baseline weights are reused.\n'
+        'Original split files/predictor definitions are reused. Compatible baseline weights are reused; '
+        'missing/incompatible baselines are fitted in the new run directory.\n'
+        f'Baseline status counts: {baseline_counts}\n'
+        'Rebuilt classical baselines use the current implementation/search space; inspect their provenance.json.\n'
         'Each target is excluded from its source pool. Source labels come from corresponding train folds only.\n'
         'Baseline ensemble membership comes from args.json; extra pickle files are ignored.\n'
         'MAE differences are pretrained minus original; negative favors pretraining.\n'

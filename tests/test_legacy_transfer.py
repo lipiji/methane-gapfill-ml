@@ -243,3 +243,131 @@ def test_prediction_subset_retains_full_original_query_context(cohort, name):
     np.testing.assert_allclose(obj.predict(test, query_indices=selected), full[selected], rtol=1e-6, atol=1e-6)
     with pytest.raises(ValueError, match='unique'):
         obj.predict(test, query_indices=[0, 0])
+
+
+def write_rf_checkpoint(c, site, old_nodes=False):
+    """Create an actual pre-missing_go_to_left tree pickle without installing old sklearn."""
+    import pickle
+    from sklearn.ensemble import RandomForestRegressor
+    from sklearn.tree import _tree
+    from fluxgapfill.models.models import RandomForest
+
+    class LegacyTreePickler(pickle.Pickler):
+        def reducer_override(self, obj):
+            if isinstance(obj, _tree.Tree):
+                constructor, args, state = obj.__reduce__()
+                state = state.copy()
+                nodes = state['nodes']
+                names = [n for n in nodes.dtype.names if n != 'missing_go_to_left']
+                old = np.empty(nodes.shape, dtype=[(n, nodes.dtype.fields[n][0]) for n in names])
+                for name in names:
+                    old[name] = nodes[name]
+                state['nodes'] = old
+                return constructor, args, state
+            return NotImplemented
+
+    base = Path(c['data']['target_root'])/site
+    train = lt.read_split(base/'training/train1.csv')
+    columns = ['TA_F', 'SW_IN_F', 'WS_F', 'PA_F']
+    obj = RandomForest(predictor_subset=columns, cv=2, n_iter=1)
+    obj.model = RandomForestRegressor(n_estimators=2, max_depth=2, random_state=4).fit(train[columns], train.FCH4)
+    obj.predictors, obj.imputer, obj._dropped_nan_cols = columns, None, []
+    path = base/'models/rf/meteorological/model1.pkl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('wb') as f:
+        (LegacyTreePickler if old_nodes else pickle.Pickler)(f).dump(obj)
+    atomic_json(path.parent/'args.json', {'inner_cv': 2, 'n_iter': 1})
+    return path
+
+
+def test_old_tree_pickle_is_rebuilt_without_overwriting_or_retraining_compatible_models(cohort, monkeypatch):
+    from fluxgapfill.models.models import RandomForest
+    cohort['models'].append('rf')
+    old = write_rf_checkpoint(cohort, 'A-01', old_nodes=True)
+    compatible = write_rf_checkpoint(cohort, 'B-02')
+    with pytest.raises(ValueError, match='node array from the pickle has an incompatible dtype'):
+        lt.load_pickle(old)
+    before = fingerprints(Path(cohort['data']['target_root']))
+    root = run_afm.launch(cohort, check_only=True)
+    assert not (root/'replacement_baselines').exists()
+    manifest = json.loads((root/'manifest.json').read_text())
+    decision = manifest['baseline_plan']['A-01/meteorological/rf/1']
+    assert decision['status'] == 'retrain_incompatible' and decision['failed_phase'] == 'load'
+    assert 'missing_go_to_left' in decision['reason']
+    assert manifest['baseline_plan']['B-02/meteorological/rf/1']['status'] == 'reuse'
+    original_fit, trained = RandomForest.fit, []
+
+    def quick_fit(self, x, y):
+        trained.append(len(x))
+        expected = lt.read_split(Path(cohort['data']['target_root'])/'A-01/training/train1.csv')
+        pd.testing.assert_frame_equal(x, expected)
+        assert self.cv == 2 and self.n_iter == 1
+        self.param_dist = {'n_estimators': [2], 'max_depth': [2]}
+        return original_fit(self, x, y)
+
+    monkeypatch.setattr(RandomForest, 'fit', quick_fit)
+    run_afm.launch(cohort)
+    assert len(trained) == 1
+    rebuilt = root/'replacement_baselines/A-01/meteorological/rf/1'
+    provenance = json.loads((rebuilt/'provenance.json').read_text())
+    assert provenance['original_sha256'] == file_hash(old)
+    assert provenance['test_rows_used'] == 0
+    assert 'RandomForestRegressor' in provenance['estimator']
+    assert lt.original_model(cohort, 'B-02', 'meteorological', 'rf', 1, manifest)[1] == compatible
+    prediction_dir = root/'predictions/A-01__meteorological__rf__fold1'
+    prediction = json.loads((prediction_dir/'predicted.json').read_text())
+    assert prediction['model_path'] == str(rebuilt/'model.pkl')
+    assert prediction['model_sha256'] == file_hash(rebuilt/'model.pkl')
+    assert json.loads((root/'completed.json').read_text())['baseline_status_counts']['retrain_incompatible'] == 1
+    assert fingerprints(Path(cohort['data']['target_root'])) == before
+    saved = fingerprints(rebuilt)
+    monkeypatch.setattr(RandomForest, 'fit', lambda *a, **kw: pytest.fail('retrained replacement'))
+    run_afm.launch(cohort)
+    assert fingerprints(rebuilt) == saved
+    assert fingerprints(Path(cohort['data']['target_root'])) == before
+
+
+def test_old_estimator_api_failure_is_detected_using_validation_features(cohort, monkeypatch):
+    from fluxgapfill.models.models import RandomForest
+    cohort['models'].append('rf')
+    write_rf_checkpoint(cohort, 'A-01')
+    write_rf_checkpoint(cohort, 'B-02')
+
+    def incompatible_predict(self, x):
+        assert 'FCH4' not in x
+        raise AttributeError("'OldEstimator' object has no attribute 'monotonic_cst'")
+
+    monkeypatch.setattr(RandomForest, 'predict', incompatible_predict)
+    manifest = lt.prepare(cohort)
+    assert all(manifest['baseline_plan'][f'{s}/meteorological/rf/1']['failed_phase'] == 'validation_predict'
+               for s in cohort['data']['target_sites'])
+
+
+@pytest.mark.parametrize('error', [ValueError('feature columns are wrong'),
+                                 RuntimeError('CUDA out of memory'), EOFError('truncated pickle')])
+def test_noncompatibility_failures_are_not_hidden_by_retraining(cohort, monkeypatch, error):
+    cohort['models'].append('rf')
+    path = write_rf_checkpoint(cohort, 'A-01')
+    original = lt.load_pickle
+
+    def fail(p):
+        if Path(p) == path:
+            raise error
+        return original(p)
+
+    monkeypatch.setattr(lt, 'load_pickle', fail)
+    with pytest.raises(type(error), match=str(error)):
+        lt.prepare(cohort)
+
+
+def test_sequence_load_failure_never_automatically_retrains_existing_weights(cohort, monkeypatch):
+    original = lt.load_pickle
+
+    def fail(path):
+        if '/bert/' in Path(path).as_posix():
+            raise AttributeError("'StandardScaler' object has no attribute 'old_version_attribute'")
+        return original(path)
+
+    monkeypatch.setattr(lt, 'load_pickle', fail)
+    with pytest.raises(AttributeError, match='old_version_attribute'):
+        lt.prepare(cohort)
