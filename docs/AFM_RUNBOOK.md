@@ -28,15 +28,15 @@ python run_afm.py
 data/
   US-Myb/                 # 以及原来的其他 16 站
     raw.csv
-    args.json             # 原 n_train，通常为 5
+    args.json             # 原 n_train；本机为 5，服务器日志确认为 10
     test.csv
     gap_dist.npy          # 可选；缺失时使用原模型默认 PMF
     training/
-      train1.csv ... train5.csv
-      valid1.csv ... valid5.csv
+      train1.csv ... trainN.csv   # N = n_train
+      valid1.csv ... validN.csv
     models/
-      bert/meteorological/model1.pkl ... model5.pkl
-      gpt/meteorological/model1.pkl ... model5.pkl
+      bert/meteorological/model1.pkl ... modelN.pkl
+      gpt/meteorological/model1.pkl ... modelN.pkl
       lasso/meteorological/...
       ann/meteorological/...
       rf/meteorological/...
@@ -54,7 +54,7 @@ XGBoost 的 `Invalid serialization file`、已识别的旧序列化头/模型格
 
 FluxBERT/FluxGPT 已有模型不会因这些兼容性规则自动重训。原训练观测不一致、变量不匹配、截断 pickle 等未识别的文件损坏、数据错误或内存不足仍然报错。`--check` 只列出补训计划，不执行补训。
 
-基线显式读取 `args.json` 的 `n_train` 指定的 `model1...modelN.pkl`。残留第 6—10 份等额外文件记入 `ignored_models.csv`，不删除、不加入集成。旧预测表没有可靠的成员指纹，因此用保存的指定模型重新预测一次并缓存；这不重训已有基线，也不覆盖旧预测。
+基线显式读取 `args.json` 的 `n_train` 指定的 `model1...modelN.pkl`，仅将范围以外的文件记入 `ignored_models.csv`，不删除、不加入集成。本机 `n_train=5` 时第 6—10 份被忽略；服务器 `n_train=10` 时第 1—10 份全部参与。旧预测表没有可靠的成员指纹，因此用保存的指定模型重新预测一次并缓存；这不重训可复用的已有基线，也不覆盖旧预测。
 
 首次核对包括真值对齐、划分无交叉、观测覆盖完整、序列模型训练锚点和输入变换与原训练 CSV 一致。续跑检查输入和完成产物的哈希。
 
@@ -74,7 +74,14 @@ FluxBERT/FluxGPT 已有模型不会因这些兼容性规则自动重训。原训
 
 窗口仍为排序后序列位置，默认 64 个位置，不等同于连续 32 小时。原内部训练和验证窗口的上下文可重叠，这一语义没有改称严格时间外推验证。
 
-当前 17 站 × 5 份划分 × 单气象组：检查 **510 个基线任务**，兼容文件复用，缺失或不兼容的传统模型单独补训；新增 **170 个预训练任务 + 170 个适配任务**，输出 **680 份单模型预测**，汇总 **136 个站点×方法结果**。已完成的新任务会跳过。
+任务量按实际原划分数计算，不固定为 5。单气象组的计划数量如下：
+
+| 场景 | 原基线任务 | 源站预训练 | 目标站适配 | 单模型预测 | 站点×方法结果 |
+|---|---:|---:|---:|---:|---:|
+| 本机 17 站 × 5 份划分 | 510 | 170 | 170 | 680 | 136 |
+| 服务器 17 站 × 10 份划分（用户终端日志已确认） | 1,020 | 340 | 340 | 1,360 | 136 |
+
+原基线任务中兼容文件复用，缺失或不兼容模型单独补训，并非全部重训。已完成的新任务会跳过。这些是计划规模，不代表完成数量；10 份划分仍是集成成员，统计单位仍为 17 个站点。
 
 配置还接受 `temporal`、`knox`，但要求实际输入列和网络结构跨站一致。`all` 输入空间随站点变化，当前入口明确拒绝，不能把含义不同的列强行迁移。
 
