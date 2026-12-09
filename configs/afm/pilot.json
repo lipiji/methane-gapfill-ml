@@ -1,0 +1,8 @@
+{
+  "extends": "main.json",
+  "run_id": "afm_selection_pilot_v1",
+  "publication": false,
+  "data": {"target_sites": ["US-Myb", "SE-Deg", "US-Uaf"]},
+  "seeds": [101],
+  "models": ["bert_scratch", "bert_pretrained", "bert_scratch_long", "bert_joint", "gpt_scratch", "gpt_pretrained"]
+}

@@ -1,0 +1,9 @@
+{
+  "extends": "smoke.json",
+  "run_id": "afm_smoke_gpu_v1",
+  "data": {"target_sites": ["US-Myb", "US-Los"], "max_rows": 24000},
+  "scenes": {"window": 384, "gaps": [1, 12, 48, 144, 336]},
+  "network": {"d_model": 96, "heads": 4, "layers": 3, "feedforward": 192, "time_frequencies": 6},
+  "training": {"batch_size": 4, "accumulate": 4},
+  "execution": {"device": "cuda"}
+}

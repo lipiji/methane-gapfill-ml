@@ -1,0 +1,5 @@
+{
+  "extends": "main.json",
+  "run_id": "afm_full_baselines_met_v1",
+  "models": ["linear", "mds", "xgb", "xgb_anchor", "saits", "bert_scratch", "bert_pretrained", "bert_scratch_long", "bert_joint", "gpt_scratch", "gpt_pretrained"]
+}

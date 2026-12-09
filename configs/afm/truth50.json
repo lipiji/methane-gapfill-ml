@@ -1,0 +1,5 @@
+{
+  "extends": "main.json",
+  "run_id": "afm_truth50_met_v1",
+  "scenes": {"truth_fraction": 0.5}
+}

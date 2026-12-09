@@ -18,7 +18,7 @@ pip install fire tqdm ngboost xgboost scikit-learn python-dateutil pdfplumber
 US-Uaf,US-Los,SE-Deg,FI-Sii,US-Twt,FI-Si2,CA-SCB,NZ-Kop,FI-Lom,JP-Mse,JP-BBY,BR-Npw,US-Tw4,US-WPT,US-Myb,US-Tw1,US-OWC
 ```
 
-原始数据来源：`E:\微云\data\环境\CH4\CH4\`（FLUXNET-CH4 v1.0）
+原始数据目录：项目下 `data/FLUXNET_CH4/`（FLUXNET-CH4 v1.0，ZIP 与元数据放在一起）。本机和服务器使用相同相对布局；`prepare_data.py` 与 `run_afm.py` 均使用该默认路径，也支持 `AFM_ARCHIVE_ROOT` 覆盖。
 
 ---
 

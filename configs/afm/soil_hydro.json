@@ -1,0 +1,6 @@
+{
+  "extends": "main.json",
+  "run_id": "afm_main_soil_v1",
+  "data": {"feature_map": "$AFM_FEATURE_MAP"},
+  "features": ["met_time_v2", "soil_hydro_v2"]
+}

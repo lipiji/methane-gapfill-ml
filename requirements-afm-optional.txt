@@ -1,0 +1,3 @@
+# Official SAITS adapter. Run the optional integration smoke on the server.
+pypots>=1.3,<3
+# MDS also requires R + REddyProc, installed through R (not pip).

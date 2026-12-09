@@ -1,0 +1,4 @@
+site,channel,column,multiplier,offset,verified,unit,depth,notes
+REPLACE_SITE,soil_temperature,,1,0,false,degC,,Review sensor and depth; blank column explicitly means unavailable
+REPLACE_SITE,water_table_depth,,1,0,false,m,,Review sign and datum before setting multiplier
+REPLACE_SITE,soil_water_content,,1,0,false,m3_m-3,,Review measurement units and sensor depth

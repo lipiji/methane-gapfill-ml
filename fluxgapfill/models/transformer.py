@@ -369,6 +369,69 @@ class _FluxSeqBase(BaseModel):
     # Training
     # ------------------------------------------------------------------
 
+    def initialize_network(self, n_features, device):
+        """Build the shared FluxBERT/FluxGPT network for normalized drivers.
+
+        Both the original fit/predict workflow and cross-site experiments use
+        this factory. Time encoding and the two target channels are appended
+        by the shared window/input helpers, not by another encoder.
+        """
+        self._device = torch.device(device)
+        self.net_ = _SeqEncoderModule(
+            input_dim=n_features + 2*self.n_time_freq + 2,
+            d_model=self.d_model,
+            nhead=self.nhead,
+            num_layers=self.num_layers,
+            dim_feedforward=self.dim_feedforward,
+            dropout=self.dropout,
+            causal=self.causal,
+        ).to(self._device)
+        return self
+
+    def window_arrays(self, features, fch4, observed, timestamps):
+        """Adapt externally normalized, explicitly masked windows to our input.
+
+        No scaler is fitted and no stored training anchors are consulted here.
+        The caller supplies (batch, seq_len, features) and aligned arrays. This
+        lets experiments enforce their split/context policy while reusing the
+        original relative-time encoding and FCH4 channel layout.
+        """
+        features = np.asarray(features, dtype=np.float32)
+        fch4 = np.asarray(fch4, dtype=np.float32)
+        observed = np.asarray(observed, dtype=bool)
+        timestamps = np.asarray(timestamps, dtype='datetime64[ns]')
+        if features.ndim != 3 or features.shape[1] != self.seq_len:
+            raise ValueError('Expected (batch, seq_len, features) windows')
+        shape = features.shape[:2]
+        if any(array.shape != shape for array in (fch4, observed, timestamps)):
+            raise ValueError('Window values, masks and timestamps must align')
+        if np.isnat(timestamps).any():
+            raise ValueError('Window timestamps must be finite')
+        steps = np.rint((timestamps.reshape(-1)-_EPOCH)/_STEP).astype(np.int64)
+        idx = np.arange(steps.size).reshape(shape)
+        # Hidden NaNs must not survive multiplication by a zero observation flag.
+        visible = np.where(observed, fch4, 0.)
+        return self._gather_window(idx, steps, features.reshape(-1, features.shape[-1]),
+                                   visible.reshape(-1), observed.reshape(-1))
+
+    def forward_windows(self, static, fch4, provided):
+        """Shared differentiable prediction core for both training workflows."""
+        return self.net_(self._assemble_input(static, fch4, provided))
+
+    @staticmethod
+    def masked_loss(prediction, target, mask):
+        """Original masked MSE objective, shared by single/cross-site training."""
+        return nn.functional.mse_loss(prediction[mask], target[mask])
+
+    def predict_windows(self, features, fch4, observed, timestamps):
+        """Predict every position in supplied windows, in normalized units."""
+        arrays = self.window_arrays(features, fch4, observed, timestamps)
+        device = next(self.net_.parameters()).device
+        self.net_.eval()
+        with torch.inference_mode():
+            static, values, flags = (torch.as_tensor(a, device=device) for a in arrays)
+            return self.forward_windows(static, values, flags.bool()).cpu().numpy()
+
     def fit(self, X, y, sampling_pmf=None):
         import torch
 
@@ -417,17 +480,7 @@ class _FluxSeqBase(BaseModel):
         static_tr, fv_tr, ob_tr = self._gather_window(idx_tr, steps, Xmet, fch4n, obs)
         static_val, fv_val, ob_val = self._gather_window(idx_val, steps, Xmet, fch4n, obs)
 
-        input_dim = static_tr.shape[-1] + 2   # + fch4 value + observed flag
-        self._device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-        self.net_ = _SeqEncoderModule(
-            input_dim=input_dim,
-            d_model=self.d_model,
-            nhead=self.nhead,
-            num_layers=self.num_layers,
-            dim_feedforward=self.dim_feedforward,
-            dropout=self.dropout,
-            causal=self.causal,
-        ).to(self._device)
+        self.initialize_network(Xmet.shape[1], 'cuda' if torch.cuda.is_available() else 'cpu')
 
         self._train_loop(
             static_tr, fv_tr, ob_tr,
@@ -496,10 +549,9 @@ class _FluxSeqBase(BaseModel):
                 provided = ob_bool & ~to_mask_t          # FCH4 shown to model
                 loss_mask = ob_bool & to_mask_t          # positions to predict
 
-                inp = self._assemble_input(static_b, fv_b, provided)
-                pred = self.net_(inp)
+                pred = self.forward_windows(static_b, fv_b, provided)
                 if loss_mask.any():
-                    loss = nn.functional.mse_loss(pred[loss_mask], fv_b[loss_mask])
+                    loss = self.masked_loss(pred, fv_b, loss_mask)
                 else:
                     continue
 
@@ -519,8 +571,7 @@ class _FluxSeqBase(BaseModel):
                     obb = ob_val_t[vs:vs + self.batch_size].bool()
                     prov = obb.clone()
                     prov[:, cpos] = False
-                    inp = self._assemble_input(sb, fb, prov)
-                    pred = self.net_(inp)[:, cpos]
+                    pred = self.forward_windows(sb, fb, prov)[:, cpos]
                     tgt = fb[:, cpos]
                     m = obb[:, cpos]
                     if m.any():
@@ -612,8 +663,7 @@ class _FluxSeqBase(BaseModel):
                 fv_t = torch.from_numpy(fv).to(self._device)
                 ob_t = torch.from_numpy(ob).to(self._device)
                 provided = ob_t.bool()        # anchors only; centre is unobserved
-                inp = self._assemble_input(static_t, fv_t, provided)
-                pred = self.net_(inp)[:, cpos]
+                pred = self.forward_windows(static_t, fv_t, provided)[:, cpos]
                 out[q_rowid[start:start + len(centers)]] = pred.cpu().numpy()
 
         return out * self._y_std + self._y_mean

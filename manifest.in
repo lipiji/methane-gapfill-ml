@@ -1,1 +1,7 @@
 include README.md LICENSE
+include run_afm.py
+include requirements-afm.txt requirements-afm-optional.txt
+recursive-include fluxgapfill/experiments *.R
+recursive-include configs/afm *.json *.csv
+include docs/AFM_RUNBOOK.md docs/AFM_EXPERIMENT_PLAN.md docs/afm_protocol_draft.json
+global-exclude *.local.json

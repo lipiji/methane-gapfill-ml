@@ -10,6 +10,7 @@ import glob
 import io
 import os
 import zipfile
+from pathlib import Path
 
 import pandas as pd
 
@@ -28,8 +29,9 @@ DROP_COLS = [
     "FCH4_F_ANNOPTLM_UNC", "FCH4_F_ANNOPTLM_QC",
 ]
 
-CH4_DATA_DIR = r"E:\微云\data\环境\CH4\CH4"
-OUTPUT_DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+PROJECT = Path(__file__).resolve().parent
+CH4_DATA_DIR = (PROJECT / Path(os.environ.get('AFM_ARCHIVE_ROOT', 'data/FLUXNET_CH4')).expanduser()).resolve()
+OUTPUT_DATA_DIR = PROJECT / 'data'
 
 
 def extract_site(site: str) -> None:

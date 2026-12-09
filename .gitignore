@@ -1,4 +1,7 @@
 results/
+data/afm_runs/
+data/FLUXNET_CH4/
+configs/afm/*.local.json
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

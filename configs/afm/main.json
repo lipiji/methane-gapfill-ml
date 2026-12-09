@@ -1,0 +1,11 @@
+{
+  "run_id": "afm_main_met_v1",
+  "publication": true,
+  "data": {
+    "archive_root": "data/FLUXNET_CH4",
+    "metadata_path": null
+  },
+  "features": ["met_time_v2"],
+  "models": ["linear", "xgb", "xgb_anchor", "bert_scratch", "bert_pretrained", "bert_scratch_long", "bert_joint", "gpt_scratch", "gpt_pretrained"],
+  "scenes": {"realistic_fractions": []}
+}

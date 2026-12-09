@@ -1,0 +1,192 @@
+{
+  "document_type": "experiment_protocol_draft",
+  "status": "planned_not_implemented",
+  "date": "2026-12-09",
+  "base_project": "methane-gapfill-ml",
+  "scope": "historical_internal_gap_reconstruction_with_supervised_target_adaptation",
+  "requires_before_freeze": [
+    "validated_source_manifest",
+    "validated_metadata_and_feature_map",
+    "fit_selection_calibration_test_support_audit",
+    "integrity_tests_passed",
+    "selection_only_training_budget_review",
+    "profiled_and_locked_execution_environment"
+  ],
+  "data": {
+    "target_root": "data",
+    "archive_root": "E:/微云/data/环境/CH4/CH4",
+    "metadata_path": "E:/微云/data/环境/CH4/CH4/FLX_AA-Flx_CH4-META_20201112135337801132.csv",
+    "output_root": "data/afm_runs",
+    "target_sites": ["US-Uaf", "US-Los", "SE-Deg", "FI-Sii", "US-Twt", "FI-Si2", "CA-SCB", "NZ-Kop", "FI-Lom", "JP-Mse", "JP-BBY", "BR-Npw", "US-Tw4", "US-WPT", "US-Myb", "US-Tw1", "US-OWC"],
+    "source_manifest": null,
+    "feature_map": null,
+    "source_target_exclusion_km": 50,
+    "source_min_fit_observations": 2000,
+    "source_ecosystem_policy": "wetlands_and_rice_after_metadata_audit",
+    "source_sampling": "uniform_by_site",
+    "target_column": "FCH4",
+    "reject_filled_target_predictors": true,
+    "fit_only_scaling_and_imputation": true,
+    "source_normalization": "per_source_site_fit_segment",
+    "target_normalization": "per_target_allowed_fit_observations"
+  },
+  "splits": {
+    "method": "chronological",
+    "fractions": {"fit": 0.60, "selection": 0.15, "calibration": 0.10, "test": 0.15},
+    "windows_must_stay_within_split": true,
+    "test_context": "genuine_observations_outside_scenario_masks_within_allowed_window",
+    "external_confirmation": "new_years_or_sites_if_available; otherwise_internal_validation_only"
+  },
+  "features": {
+    "met_time_v2": {
+      "raw": ["TA_F", "SW_IN_F", "VPD_F", "WS_F", "PA_F"],
+      "time": ["annual_sin", "annual_cos", "diurnal_sin", "diurnal_cos"],
+      "availability_indicators": true
+    },
+    "soil_hydro_v2": {
+      "inherits": "met_time_v2",
+      "mapped_channels": ["soil_temperature", "water_table_depth", "soil_water_content"],
+      "requires_verified_units_and_depths": true,
+      "availability_indicators": true
+    }
+  },
+  "scenes": {
+    "resolution_minutes": 30,
+    "window_steps": 384,
+    "gap_steps": [1, 12, 48, 144, 336],
+    "evaluation_gap_position": "centered",
+    "training_gap_position": "uniform_over_legal_offsets",
+    "primary_truth_fraction_min": 0.25,
+    "sensitivity_truth_fraction_min": 0.50,
+    "max_nonoverlapping_gaps_per_site_split_duration_seed": 32,
+    "min_gaps_for_primary_site_duration_summary": 5,
+    "preserve_natural_missingness": true,
+    "score_original_observations_only": true,
+    "fixed_gap_scenarios": "independent_per_gap",
+    "realistic_gap_scenarios": "joint_mask_all_simulated_gaps",
+    "realistic_added_missing_fractions": [0.10, 0.30],
+    "realistic_gap_distribution_fit_split": "fit",
+    "realistic_out_of_range_gap_policy": "report_separately_without_truncating_gap_length"
+  },
+  "model": {
+    "d_model": 96,
+    "nhead": 4,
+    "num_layers": 3,
+    "dim_feedforward": 192,
+    "dropout": 0.10,
+    "n_time_freq": 6,
+    "micro_batch_size": 4,
+    "gradient_accumulation_steps": 4,
+    "effective_batch_size": 16,
+    "optimizer": "AdamW",
+    "learning_rate": 0.0005,
+    "weight_decay": 0.01,
+    "gradient_clip_norm": 1.0,
+    "initial_precision": "float32"
+  },
+  "training_budget_draft": {
+    "freeze_after_selection_only_pilot": true,
+    "source_pretrain_effective_updates": 4000,
+    "target_adaptation_effective_updates": 1000,
+    "scratch_long_effective_updates": 5000,
+    "joint_effective_updates": 5000,
+    "joint_source_to_target_sampling_ratio": [4, 1],
+    "validation_every_effective_updates": 100,
+    "budget_extension_factor_before_freeze": 2,
+    "reset_optimizer_for_target_adaptation": true,
+    "record_best_and_last_checkpoints": true
+  },
+  "experiments": {
+    "smoke": {
+      "id": "E01",
+      "sites": ["US-Myb", "US-Uaf"],
+      "feature_groups": ["met_time_v2"],
+      "seed": 11,
+      "pretrain_updates": 40,
+      "adapt_updates": 20,
+      "publication_use": false
+    },
+    "pilot": {
+      "id": "E02",
+      "sites": ["US-Myb", "SE-Deg", "US-Uaf"],
+      "allowed_splits_for_model_decisions": ["fit", "selection"],
+      "publication_test_metrics": false
+    },
+    "main": {
+      "id": "E10",
+      "run_seeds": [101, 202, 303],
+      "derive_separate_training_and_mask_rngs": true,
+      "models": ["linear", "mds", "xgb", "xgb_anchor", "saits", "bert_scratch", "bert_pretrained"],
+      "feature_groups": ["met_time_v2", "soil_hydro_v2"],
+      "max_model_site_feature_seed_evaluation_units": 714,
+      "extra_shared_source_checkpoints": 6,
+      "repeat_seeds_are_not_ensemble_members_by_default": true
+    },
+    "compute_control": {"id": "E11", "model": "bert_scratch_long", "max_additional_target_fits": 102},
+    "data_access_control": {"id": "E12", "model": "bert_joint", "max_additional_target_fits": 102},
+    "sample_efficiency": {
+      "id": "E30",
+      "priority": "P4_first",
+      "feature_groups": ["met_time_v2"],
+      "fit_label_fractions": [0.10, 0.25, 0.50, 1.0],
+      "models": ["bert_scratch", "bert_pretrained"],
+      "reuse_full_data_main_fits": true,
+      "max_additional_target_fits": 306,
+      "primary_curve_metrics": ["site_mae", "paired_relative_mae_reduction_vs_same_fraction_scratch"],
+      "model_preprocessing_uses_allowed_fit_subset_only": true
+    }
+  },
+  "evaluation": {
+    "primary_point_metric": "mae_over_fit_target_std",
+    "secondary_point_metrics": ["mae", "rmse", "signed_bias", "r2", "pearson_r"],
+    "statistical_unit": "site_or_spatial_cluster",
+    "paired_masks_across_models": true,
+    "site_bootstrap_resamples": 5000,
+    "family_F1": {"comparators": ["bert_scratch", "bert_scratch_long", "bert_joint"], "feature_group_count": 2, "adjustment": "Holm"},
+    "family_F2": {"comparator": "linear", "gap_steps": [144, 336], "feature_group_count": 2, "adjustment": "Holm"},
+    "family_F3_secondary": {"comparators": ["saits", "xgb_anchor", "mds"], "feature_group_count": 2, "adjustment": "Holm"},
+    "interval_nominal_coverages": [0.50, 0.80, 0.90, 0.95],
+    "calibration_split": "calibration",
+    "low_support_calibration_warning_below_independent_blocks": 20,
+    "calibration_support_warning_is_not_a_coverage_guarantee": true,
+    "complete_budget_requires_truth_fraction": 1.0,
+    "primary_integrated_unit": "g_CH4_m-2",
+    "partial_truth_integral_label": "observed_support_integrated_error",
+    "annual_observed_accuracy_claim": false
+  },
+  "execution": {
+    "formal_device": "cuda",
+    "formal_execution_location": "user_gpu_server",
+    "require_cuda_for_formal_sequence_training": true,
+    "silent_cpu_fallback_for_formal_sequence_training": false,
+    "current_python": "D:/anaconda3/python.exe",
+    "current_torch": "2.11.0+cpu",
+    "current_cuda_available": false,
+    "gpu_training_concurrency_initial": 1,
+    "overwrite_existing_runs": false,
+    "load_models_only_from_manifest": true,
+    "resume_requires_matching_code_data_config_mask_hashes": true,
+    "checkpoint_map_location_explicit": true,
+    "resume_restores_optimizer_scheduler_rng_and_effective_step": true,
+    "profiles": {
+      "local_smoke": {
+        "device": "cpu",
+        "dataloader_workers": 0,
+        "publication_use": false,
+        "pretrain_updates": 40,
+        "adapt_updates": 20
+      },
+      "server_gpu": {
+        "device": "cuda",
+        "require_cuda": true,
+        "archive_root_override": null,
+        "metadata_path_override": null,
+        "target_root_override": null,
+        "output_root_override": null,
+        "requires_environment_lock_and_gpu_smoke": true,
+        "estimate_runtime_on_server": true,
+        "effective_batch_size": 16
+      }
+    }
+  }
+}

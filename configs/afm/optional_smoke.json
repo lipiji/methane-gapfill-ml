@@ -1,0 +1,7 @@
+{
+  "extends": "gpu_smoke.json",
+  "run_id": "afm_optional_gpu_smoke_v1",
+  "models": ["saits", "mds"],
+  "training": {"train_windows": 12, "saits_epochs": 2, "validation_gaps": 2},
+  "scenes": {"max_gaps": 2}
+}

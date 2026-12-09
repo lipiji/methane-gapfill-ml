@@ -1,0 +1,232 @@
+"""AFM training adapter for the project's existing FluxBERT and FluxGPT."""
+import os
+import time
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import torch
+from torch import nn
+
+from fluxgapfill.models.transformer import FluxBERT, FluxGPT
+
+from .io import atomic_frame, atomic_json, file_hash, seed_for
+from .scenes import TrainingSampler, build_input, truth
+
+
+def create_model(n_features, c, causal=False):
+    """Instantiate the original model class; no AFM-specific neural network."""
+    cfg = c['network']
+    cls = FluxGPT if causal else FluxBERT
+    model = cls(predictor_subset=[], seq_len=c['scenes']['window'],
+                d_model=cfg['d_model'], nhead=cfg['heads'], num_layers=cfg['layers'],
+                dim_feedforward=cfg['feedforward'], dropout=cfg['dropout'],
+                n_time_freq=cfg['time_frequencies'], batch_size=c['training']['batch_size'],
+                lr=c['training']['lr'], weight_decay=c['training']['weight_decay'])
+    return model.initialize_network(n_features, resolve_device(c))
+
+
+def model_spec(model):
+    return {'implementation': f'{type(model).__module__}.{type(model).__name__}',
+            'network': f'{type(model.net_).__module__}.{type(model.net_).__name__}',
+            'input_layout': 'drivers_relative_time_fch4_observed_v1',
+            'input_dim': model.net_.input_proj[0].in_features,
+            **{key: getattr(model, key) for key in ['seq_len', 'd_model', 'nhead', 'num_layers',
+                                                   'dim_feedforward', 'dropout', 'n_time_freq', 'causal']}}
+
+
+def restore_model(model, state):
+    if state.get('model_spec') != model_spec(model):
+        raise RuntimeError('Checkpoint model implementation/configuration differs. '
+                           'Use a matching FluxBERT/FluxGPT checkpoint from this AFM protocol.')
+    model.net_.load_state_dict(state['model'])
+
+
+def window_arguments(inputs):
+    return tuple(np.stack([getattr(i, key) for i in inputs])
+                 for key in ['x', 'visible_y', 'observed', 'timestamps'])
+
+
+def forward_batch(model, inputs):
+    arrays = model.window_arrays(*window_arguments(inputs))
+    device = next(model.net_.parameters()).device
+    static, values, flags = (torch.as_tensor(a, device=device) for a in arrays)
+    return model.forward_windows(static, values, flags.bool())
+
+
+def resolve_device(c):
+    device = torch.device(c['execution']['device'])
+    if device.type == 'cuda' and not torch.cuda.is_available():
+        raise RuntimeError('CUDA was requested but is unavailable. Install a CUDA-enabled PyTorch on the GPU server; CPU smoke requires --device cpu.')
+    if c['publication'] and device.type != 'cuda':
+        raise ValueError('Publication sequence training requires CUDA; use publication=false for CPU validation')
+    torch.set_num_threads(c['execution']['threads'])
+    return device
+
+
+def save_torch(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name+'.tmp')
+    torch.save(value, tmp)
+    os.replace(tmp, path)
+
+
+def load_torch(path):
+    # Only load checkpoints created in the fingerprinted run directory.
+    return torch.load(path, map_location='cpu', weights_only=False)
+
+
+def validation_rows(sites, records, c):
+    by_site = {s.site: s for s in sites}
+    counts, rows = {}, []
+    for r in records:
+        if r['site'] not in by_site or r['split'] != 'selection' or r['scenario'] != 'fixed':
+            continue
+        key = (r['site'], r['gap_steps'])
+        counts[key] = counts.get(key, 0)+1
+        if counts[key] <= c['training']['validation_gaps']:
+            rows.append((by_site[r['site']], r))
+    if not rows:
+        raise ValueError('No eligible selection scenes; cannot choose a checkpoint')
+    missing = set(by_site) - {s.site for s, _ in rows}
+    if missing:
+        raise ValueError(f'Sites without selection support: {sorted(missing)}')
+    return rows
+
+
+def validation_score(model, rows, device, batch_size):
+    model.net_.eval()
+    errors = []
+    with torch.inference_mode():
+        for start in range(0, len(rows), batch_size):
+            subset = rows[start:start+batch_size]
+            inputs = [build_input(s, r) for s, r in subset]
+            outputs = model.predict_windows(*window_arguments(inputs))
+            for (s, r), inp, output in zip(subset, inputs, outputs):
+                y = truth(s, r)
+                good = np.isfinite(y)
+                pred = output[inp.query]
+                errors.append((s.site, r['gap_steps'], float(np.mean(np.abs(pred[good]-(y[good]-inp.y_mean)/inp.y_std)))))
+    # Equal gap and site weights; labels within a densely observed site do not dominate.
+    frame = pd.DataFrame(errors, columns=['site', 'gap', 'mae'])
+    return float(frame.groupby(['site', 'gap']).mae.mean().groupby('site').mean().mean())
+
+
+def train_encoder(sites, records, c, seed, directory, steps, causal=False,
+                  initialize=None, joint_sources=None, stop_after=None):
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    device = resolve_device(c)
+    init_seed = seed_for(seed, 'encoder_init', causal)
+    torch.manual_seed(init_seed)
+    if device.type == 'cuda':
+        torch.cuda.manual_seed_all(init_seed)
+        torch.cuda.reset_peak_memory_stats(device)
+    # Disable benchmarking for reproducibility; remaining device nondeterminism is recorded.
+    torch.backends.cudnn.benchmark = False
+    flux_model = create_model(sites[0].x.shape[1], c, causal)
+    model = flux_model.net_
+    spec = model_spec(flux_model)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=c['training']['lr'], weight_decay=c['training']['weight_decay'])
+    scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=1, gamma=1.)
+    sampler = TrainingSampler(sites, c, seed_for(seed, 'fit_sampler'))
+    source_sampler = TrainingSampler(joint_sources, c, seed_for(seed, 'joint_sampler')) if joint_sources else None
+    choice_rng = np.random.default_rng(seed_for(seed, 'joint_choice'))
+    rows = validation_rows(sites, records, c)
+    best, best_state, history, step, previous_seconds = float('inf'), None, [], 0, 0.
+    pool_counts = {'primary_pool_microbatches': 0, 'joint_source_microbatches': 0}
+    last = directory/'last.pt'
+    if last.exists():
+        state = load_torch(last)
+        restore_model(flux_model, state)
+        optimizer.load_state_dict(state['optimizer'])
+        scheduler.load_state_dict(state['scheduler'])
+        step, best, best_state, history = state['step'], state['best'], state['best_model'], state['history']
+        previous_seconds = state['elapsed_seconds']
+        pool_counts = state['pool_counts']
+        sampler.rng.bit_generator.state = state['sampler_rng']
+        choice_rng.bit_generator.state = state['choice_rng']
+        if source_sampler:
+            source_sampler.rng.bit_generator.state = state['source_rng']
+        torch.set_rng_state(state['torch_rng'])
+        if device.type == 'cuda' and state['cuda_rng'] is not None:
+            torch.cuda.set_rng_state_all(state['cuda_rng'])
+    elif initialize:
+        restore_model(flux_model, load_torch(initialize))
+    started = time.perf_counter()
+    limit = min(steps, stop_after) if stop_after is not None else steps
+    cfg = c['training']
+    while step < limit:
+        model.train()
+        optimizer.zero_grad(set_to_none=True)
+        losses = []
+        for _ in range(cfg['accumulate']):
+            selected = source_sampler if source_sampler and choice_rng.random() < cfg['joint_source_probability'] else sampler
+            pool_counts['joint_source_microbatches' if selected is source_sampler else 'primary_pool_microbatches'] += 1
+            inputs, y, mask = selected.batch_scenes(cfg['batch_size'])
+            y, mask = (torch.as_tensor(v, device=device) for v in (y, mask))
+            output = forward_batch(flux_model, inputs)
+            loss = flux_model.masked_loss(output, y, mask)
+            (loss/cfg['accumulate']).backward()
+            losses.append(float(loss.detach().cpu()))
+        nn.utils.clip_grad_norm_(model.parameters(), 1.)
+        optimizer.step()
+        scheduler.step()
+        step += 1
+        entry = {'step': step, 'fit_loss': float(np.mean(losses)), 'selection_loss': None,
+                 'elapsed_seconds': previous_seconds+time.perf_counter()-started}
+        if step % cfg['validate_every'] == 0 or step == steps:
+            score = validation_score(flux_model, rows, device, cfg['batch_size'])
+            entry['selection_loss'] = score
+            if score < best:
+                best = score
+                best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                save_torch(directory/'best.pt', {'model': best_state, 'model_spec': spec,
+                                               'step': step, 'selection_loss': best})
+            print(f'  {directory.name}: update {step}/{steps}, selection NMAE={score:.4f}', flush=True)
+        entry['elapsed_seconds'] = previous_seconds+time.perf_counter()-started
+        history.append(entry)
+        if step % cfg['checkpoint_every'] == 0 or step == limit:
+            save_torch(last, {'model': model.state_dict(), 'model_spec': spec, 'optimizer': optimizer.state_dict(),
+                             'scheduler': scheduler.state_dict(), 'step': step, 'best': best,
+                             'best_model': best_state, 'history': history,
+                             'elapsed_seconds': previous_seconds+time.perf_counter()-started,
+                             'pool_counts': pool_counts,
+                             'sampler_rng': sampler.rng.bit_generator.state,
+                             'source_rng': source_sampler.rng.bit_generator.state if source_sampler else None,
+                             'choice_rng': choice_rng.bit_generator.state,
+                             'torch_rng': torch.get_rng_state(),
+                             'cuda_rng': torch.cuda.get_rng_state_all() if device.type == 'cuda' else None})
+            atomic_frame(pd.DataFrame(history), directory/'learning_curve.csv')
+    if step < steps:
+        return None
+    # Recreate the best artifact from last.pt if an interruption occurred between writes.
+    save_torch(directory/'best.pt', {'model': best_state, 'model_spec': spec, 'step': min(history, key=lambda h: h['selection_loss'] if h['selection_loss'] is not None else float('inf'))['step'], 'selection_loss': best})
+    atomic_json(directory/'training_summary.json', {
+        'model_spec': spec, 'training_loss': 'masked_mse',
+        'input_preprocessing': 'AFM fit-only per-site scaling; original relative-time encoding and masked FCH4 channels',
+        'initialization_checkpoint_sha256': file_hash(initialize) if initialize else None,
+        'effective_updates': step, 'effective_batch': cfg['batch_size']*cfg['accumulate'],
+        'elapsed_seconds': history[-1]['elapsed_seconds'], 'best_selection_nmae': best,
+        'device': str(device), 'peak_cuda_allocated_bytes': torch.cuda.max_memory_allocated(device) if device.type == 'cuda' else 0,
+        'parameters': sum(p.numel() for p in model.parameters()), 'precision': 'float32',
+        'optimizer_reset_on_adaptation': bool(initialize), 'causal_attention': causal,
+        'recursive_generation': False, **pool_counts})
+    model.load_state_dict(best_state)
+    model.eval()
+    return EncoderPredictor(flux_model)
+
+
+class EncoderPredictor:
+    def __init__(self, model):
+        self.model = model
+
+    def predict(self, inputs):
+        outputs = self.model.predict_windows(*window_arguments(inputs))
+        return [o[i.query]*i.y_std+i.y_mean for o, i in zip(outputs, inputs)]
+
+
+def load_encoder(path, site, c, causal=False):
+    model = create_model(site.x.shape[1], c, causal)
+    restore_model(model, load_torch(path))
+    return EncoderPredictor(model)

@@ -17,7 +17,7 @@ DESCRIPTION = 'A python interface for machine-learning driven methane flux gapfi
 URL = 'https://github.com/stanfordmlgroup/methane-gapfill-mlt'
 EMAIL = 'yulunmail@gmail.com'
 AUTHOR = 'Jeremy Irvin, Yulun Zhou, Fred Lu, Vincent Liu, and Sharon Zhou'
-REQUIRES_PYTHON = '>=3.6.0'
+REQUIRES_PYTHON = '>=3.10'
 VERSION = '0.2.1'
 
 # What packages are required for this module to be executed?
@@ -27,7 +27,7 @@ REQUIRED = [
 
 # What packages are optional?
 EXTRAS = {
-    # 'fancy feature': ['django'],
+    'afm': ['torch>=2.2', 'pyarrow>=14', 'matplotlib>=3.9', 'joblib>=1.3'],
 }
 
 # The rest you shouldn't have to touch too much :)
@@ -120,7 +120,10 @@ setup(
         'License :: OSI Approved :: MIT License',
         'Programming Language :: Python',
         'Programming Language :: Python :: 3',
-        'Programming Language :: Python :: 3.6',
+        'Programming Language :: Python :: 3.10',
+        'Programming Language :: Python :: 3.11',
+        'Programming Language :: Python :: 3.12',
+        'Programming Language :: Python :: 3.13',
         'Programming Language :: Python :: Implementation :: CPython',
         'Programming Language :: Python :: Implementation :: PyPy'
     ],
