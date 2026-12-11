@@ -281,7 +281,7 @@ def test_14day_window_forward_backward_and_paper_configs_valid(tmp_path):
     for name in [
         'fluxbert_base.json', 'fluxbert_exp1_2_baseline.json', 'fluxbert_exp1_saits.json',
         'fluxbert_exp3_frac10.json', 'fluxbert_exp3_frac25.json', 'fluxbert_exp3_frac50.json',
-        'fluxbert_exp4_14d.json', 'fluxbert_scaling_s.json', 'fluxbert_scaling_l.json',
+        'fluxbert_exp4_14d.json', 'fluxbert_scaling_12l.json', 'fluxbert_scaling_24l.json',
         'fluxbert_smoke.json', 'fluxbert_exp1_2_soil.json',
     ]:
         ov = {'data': {'archive_root': str(tmp_path), 'metadata_path': str(meta)}}
@@ -290,6 +290,27 @@ def test_14day_window_forward_backward_and_paper_configs_valid(tmp_path):
         cfg = load_config(repo / 'configs/afm' / name, overrides=ov, base_dir=repo)
         assert 'Rice' not in cfg['data']['source_classes']
         assert not any(m.startswith(('gpt_', 'causal_')) for m in cfg['models'])
+        assert cfg['network']['norm_first'] is True
+        assert cfg['network']['activation'] == 'gelu'
+        assert cfg['training']['keep_resume_checkpoint'] is False
+
+
+def test_preln_gelu_and_keep_resume_checkpoint_cleanup(tmp_path):
+    torch.set_num_threads(1)
+    c = make_env(tmp_path)
+    c['models'] = ['bert_scratch']
+    c['network'].update(norm_first=True, activation='gelu')
+    c['training'].update(keep_resume_checkpoint=False)
+    runner.prepare(c)
+    runner.train(c)
+    runner.predict(c)
+    task_dir = runner.root_for(c) / 'tasks/T-01__baseline__11__bert_scratch'
+    assert (task_dir / 'best.pt').exists()
+    assert not (task_dir / 'last.pt').exists()
+    assert runner.completed(task_dir)
+    summary = json.loads((task_dir / 'training_summary.json').read_text())
+    assert summary['model_spec']['norm_first'] is True
+    assert summary['model_spec']['activation'] == 'gelu'
 
 
 def test_run_afm_cli_source_run_id_override_and_saits_dict_output(tmp_path):

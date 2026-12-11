@@ -23,7 +23,9 @@ def create_model(n_features, c, causal=False):
                 d_model=cfg['d_model'], nhead=cfg['heads'], num_layers=cfg['layers'],
                 dim_feedforward=cfg['feedforward'], dropout=cfg['dropout'],
                 n_time_freq=cfg['time_frequencies'], batch_size=c['training']['batch_size'],
-                lr=c['training']['lr'], weight_decay=c['training']['weight_decay'])
+                lr=c['training']['lr'], weight_decay=c['training']['weight_decay'],
+                norm_first=cfg.get('norm_first', False),
+                activation=cfg.get('activation', 'relu'))
     return model.initialize_network(n_features, resolve_device(c))
 
 
@@ -33,7 +35,8 @@ def model_spec(model):
             'input_layout': 'drivers_relative_time_fch4_observed_v1',
             'input_dim': model.net_.input_proj[0].in_features,
             **{key: getattr(model, key) for key in ['seq_len', 'd_model', 'nhead', 'num_layers',
-                                                   'dim_feedforward', 'dropout', 'n_time_freq', 'causal']}}
+                                                   'dim_feedforward', 'dropout', 'n_time_freq',
+                                                   'causal', 'norm_first', 'activation']}}
 
 
 def restore_model(model, state):
@@ -310,6 +313,8 @@ def train_encoder(sites, records, c, seed, directory, steps, causal=False,
         'amp': use_amp,
         'optimizer_reset_on_adaptation': bool(initialize), 'causal_attention': causal,
         'recursive_generation': False, **pool_counts})
+    if not cfg.get('keep_resume_checkpoint', True) and last.exists():
+        last.unlink()
     model.load_state_dict(best_state)
     model.eval()
     return EncoderPredictor(flux_model)

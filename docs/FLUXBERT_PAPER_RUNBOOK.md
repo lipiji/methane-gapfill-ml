@@ -30,7 +30,7 @@
 | `fluxbert_exp3_frac25.json` | **Exp 3 (25%)** | 同上 |
 | `fluxbert_exp3_frac50.json` | **Exp 3 (50%)** | 同上（100% 直接取自 `exp1_2`） |
 | `fluxbert_exp4_14d.json` | **Exp 4 (14 天)** | 窗口 1440 步（30 天），缺口 `[1, 12, 48, 144, 336, 672]`（0.5h–14d），开启 CUDA AMP |
-| `fluxbert_scaling_s.json` / `l.json` | 规模消融 | Small (`d=64, L=2`) 与 Large (`d=192, L=6`)，对照主模型 Medium (`d=96, L=3`) |
+| `fluxbert_scaling_12l.json` / `24l.json` | 规模消融 | 标准 BERT-Base（12L, d=768, 85.4M）与 BERT-Large（24L, d=1024, 302.9M），对照主模型 FluxBERT-6L（6L, d=768, 42.8M） |
 | `fluxbert_exp1_2_soil.json` | Group 2 | `baseline_soil_hydro`，需先人工核验 `configs/afm/feature_map_verified.csv` |
 
 ---
@@ -55,7 +55,7 @@ bash run_fluxbert_paper.sh
   5. **Exp 3**（Few-Shot 10% / 25% / 50%，自动通过 `--source-run-id` 复用 Exp 12 的 24 源站预训练权重）；
   6. **Exp 4**（14 天缺口，30 天窗口 = 1440 步，CUDA AMP）；
   7. **SAITS**（检测到 `pypots` 自动跑，未安装则自动跳过不中断）；
-  8. **规模消融**（Small + Large）；
+  8. **规模消融**（FluxBERT-12L 85.4M + FluxBERT-24L 302.9M，均开启 Pre-LN + GELU + bf16 AMP）；
   9. **Group 2 Soil/Hydrology**（检测到 `configs/afm/feature_map_verified.csv` 自动跑，否则提示跳过）；
   10. **自动汇总**各 run 的 `convergence_audit.csv` 与 `metrics_by_site.csv`。
 - 离开 tmux 保持后台运行：`Ctrl+b` 然后按 `d`；重新进入：`tmux attach -t fluxbert`。

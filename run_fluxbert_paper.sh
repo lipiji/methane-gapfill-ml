@@ -11,7 +11,7 @@
 #   DEVICE=cuda                                # cuda 或 cpu（仅 smoke 用 cpu）
 #   CUDA_VISIBLE_DEVICES=0                     # 指定单张 GPU
 #   RUN_SAITS=1                                # 1=已装 pypots 时自动跑 SAITS，0=跳过
-#   RUN_SCALING=1                              # 1=跑 Small/Large 规模消融，0=跳过
+#   RUN_SCALING=1                              # 1=跑 12L/24L 规模消融，0=跳过
 #   RUN_EXP4=1                                 # 1=跑 14 天长缺口实验，0=跳过
 #   RUN_SOIL=1                                 # 1=检测到 feature_map_verified.csv 时自动跑 Group 2
 #   SKIP_TESTS=0                               # 1=跳过启动前 pytest 自检
@@ -132,10 +132,10 @@ step_saits() {
 }
 
 step_scaling() {
-  run_cfg "Step 7a: 规模消融 FluxBERT-Small (d=64, L=2)" \
-    configs/afm/fluxbert_scaling_s.json
-  run_cfg "Step 7b: 规模消融 FluxBERT-Large (d=192, L=6)" \
-    configs/afm/fluxbert_scaling_l.json
+  run_cfg "Step 7a: 规模消融 FluxBERT-12L (标准 BERT-Base: d=768, h=12, L=12, 85.4M)" \
+    configs/afm/fluxbert_scaling_12l.json
+  run_cfg "Step 7b: 规模消融 FluxBERT-24L (标准 BERT-Large: d=1024, h=16, L=24, 302.9M)" \
+    configs/afm/fluxbert_scaling_24l.json
 }
 
 step_soil() {
@@ -160,8 +160,8 @@ runs = [
     'fluxbert_exp3_frac50_baseline_v1',
     'fluxbert_exp4_14d_baseline_v1',
     'fluxbert_exp1_saits_baseline_v1',
-    'fluxbert_scaling_s_baseline_v1',
-    'fluxbert_scaling_l_baseline_v1',
+    'fluxbert_scaling_12l_baseline_v1',
+    'fluxbert_scaling_24l_baseline_v1',
     'fluxbert_exp1_2_soil_v1',
 ]
 for name in runs:

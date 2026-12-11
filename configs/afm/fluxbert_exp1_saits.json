@@ -1,5 +1,14 @@
 {
   "extends": "fluxbert_base.json",
   "run_id": "fluxbert_exp1_saits_baseline_v1",
-  "models": ["saits"]
+  "models": ["saits"],
+  "network": {
+    "d_model": 256,
+    "heads": 4,
+    "layers": 2,
+    "feedforward": 512
+  },
+  "training": {
+    "lr": 0.0005
+  }
 }

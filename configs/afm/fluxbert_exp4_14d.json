@@ -11,8 +11,8 @@
     "realistic_fractions": []
   },
   "training": {
-    "batch_size": 4,
-    "accumulate": 4,
+    "batch_size": 2,
+    "accumulate": 8,
     "amp": true
   }
 }

@@ -37,7 +37,8 @@ DEFAULTS = {
                'truth_fraction': .25, 'min_summary_gaps': 5,
                'realistic_fractions': [.1, .3]},
     'network': {'d_model': 96, 'heads': 4, 'layers': 3, 'feedforward': 192,
-                'dropout': .1, 'time_frequencies': 6},
+                'dropout': .1, 'time_frequencies': 6,
+                'norm_first': False, 'activation': 'relu'},
     'training': {'source_steps': 4000, 'target_steps': 1000, 'long_steps': 5000,
                  'joint_steps': 5000, 'joint_source_probability': .8,
                  'batch_size': 4, 'accumulate': 4, 'lr': .0005,
@@ -46,6 +47,7 @@ DEFAULTS = {
                  'fit_sampling': 'uniform_days',
                  'lr_schedule': 'constant', 'warmup_steps': 0, 'min_lr_ratio': .05,
                  'patience_validations': None, 'min_steps': 0, 'amp': False,
+                 'keep_resume_checkpoint': True,
                  'train_windows': 1500, 'xgb_trials': 12,
                  'saits_epochs': 20, 'saits_patience': 4, 'validation_gaps': 8},
     'evaluation': {'coverages': [.5, .8, .9, .95], 'bootstrap': 5000,
@@ -134,6 +136,10 @@ def validate(c):
         raise ValueError('realistic_fractions must lie in (0,1)')
     if c['network']['d_model'] % c['network']['heads']:
         raise ValueError('d_model must be divisible by heads')
+    if not isinstance(c['network']['norm_first'], bool):
+        raise ValueError('network.norm_first must be a boolean')
+    if c['network']['activation'] not in {'relu', 'gelu'}:
+        raise ValueError('network.activation must be relu or gelu')
     for key in ['window', 'max_gaps', 'min_summary_gaps']:
         if not isinstance(s[key], int) or s[key] < 1:
             raise ValueError(f'scenes.{key} must be a positive integer')
@@ -170,6 +176,8 @@ def validate(c):
         raise ValueError('training.min_steps must be a non-negative integer')
     if not isinstance(c['training']['amp'], bool):
         raise ValueError('training.amp must be a boolean')
+    if not isinstance(c['training']['keep_resume_checkpoint'], bool):
+        raise ValueError('training.keep_resume_checkpoint must be a boolean')
     if not 0 < c['training']['joint_source_probability'] < 1:
         raise ValueError('joint_source_probability must lie in (0,1)')
     if c['publication'] and (c['data']['max_rows'] or c['data']['source_limit']):

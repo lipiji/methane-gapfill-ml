@@ -203,6 +203,8 @@ class _SeqEncoderModule(nn.Module):
         dim_feedforward: int = 192,
         dropout: float = 0.1,
         causal: bool = False,
+        norm_first: bool = False,
+        activation: str = 'relu',
     ):
         super().__init__()
         self.causal = causal
@@ -216,10 +218,15 @@ class _SeqEncoderModule(nn.Module):
             nhead=nhead,
             dim_feedforward=dim_feedforward,
             dropout=dropout,
+            activation=activation,
+            norm_first=norm_first,
             batch_first=True,
         )
         self.encoder = nn.TransformerEncoder(
-            enc_layer, num_layers=num_layers, norm=nn.LayerNorm(d_model)
+            enc_layer,
+            num_layers=num_layers,
+            norm=nn.LayerNorm(d_model),
+            enable_nested_tensor=not norm_first,
         )
         self.pred_head = nn.Sequential(
             nn.Linear(d_model, d_model // 2),
@@ -305,6 +312,8 @@ class _FluxSeqBase(BaseModel):
         missing_flags: bool = None,
         fast_mask: bool = None,
         clean_features: bool = None,
+        norm_first: bool = False,
+        activation: str = 'relu',
     ):
         super().__init__(predictor_subset, cv, n_iter, inner_n_jobs)
         if loss is not None:
@@ -332,6 +341,8 @@ class _FluxSeqBase(BaseModel):
         self.num_layers = num_layers
         self.dim_feedforward = dim_feedforward
         self.dropout = dropout
+        self.norm_first = bool(norm_first)
+        self.activation = str(activation)
         self.n_time_freq = n_time_freq
         self.epochs = epochs
         self.mask_ratio = self.default_mask_ratio if mask_ratio is None else mask_ratio
@@ -460,6 +471,8 @@ class _FluxSeqBase(BaseModel):
             dim_feedforward=self.dim_feedforward,
             dropout=self.dropout,
             causal=self.causal,
+            norm_first=getattr(self, 'norm_first', False),
+            activation=getattr(self, 'activation', 'relu'),
         ).to(self._device)
         return self
 

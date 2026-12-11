@@ -196,9 +196,11 @@ def train(c):
                     train_encoder(sources, seed_records, c, seed, directory, c['training']['source_steps'], causal)
                     atomic_json(directory/'preprocessing.json', {s.site: s.state for s in sources})
                     atomic_json(directory/'source_y_stats.json', compute_source_y_stats(sources))
-                    mark_complete(directory, [directory/n for n in ['best.pt', 'last.pt', 'preprocessing.json',
-                                                                     'source_y_stats.json', 'learning_curve.csv',
-                                                                     'training_summary.json']])
+                    src_files = ['best.pt', 'preprocessing.json', 'source_y_stats.json',
+                                 'learning_curve.csv', 'training_summary.json']
+                    if c['training'].get('keep_resume_checkpoint', True):
+                        src_files.append('last.pt')
+                    mark_complete(directory, [directory/n for n in src_files])
             for site_name in c['data']['target_sites']:
                 site = load_site(root, site_name, feature, c, seed)
                 for model in c['models']:
@@ -237,7 +239,9 @@ def train(c):
                         steps = c['training']['long_steps' if model.endswith('_long') else 'joint_steps' if model == 'bert_joint' else 'target_steps']
                         train_encoder([site], seed_records, c, seed, directory, steps, causal,
                                       initialize=initialize, joint_sources=sources if model == 'bert_joint' else None)
-                        files += [directory/'best.pt', directory/'last.pt', directory/'learning_curve.csv']
+                        files += [directory/'best.pt', directory/'learning_curve.csv']
+                        if c['training'].get('keep_resume_checkpoint', True):
+                            files.append(directory/'last.pt')
                     else:
                         atomic_json(directory/'training_summary.json', {'training': 'none', 'model': model,
                             'mds_context': 'visible window only; not full-record operational MDS' if model == 'mds' else None})

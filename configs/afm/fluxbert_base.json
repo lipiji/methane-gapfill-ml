@@ -19,12 +19,14 @@
     "realistic_fractions": []
   },
   "network": {
-    "d_model": 96,
-    "heads": 4,
-    "layers": 3,
-    "feedforward": 192,
+    "d_model": 768,
+    "heads": 12,
+    "layers": 6,
+    "feedforward": 3072,
     "dropout": 0.1,
-    "time_frequencies": 6
+    "time_frequencies": 6,
+    "norm_first": true,
+    "activation": "gelu"
   },
   "training": {
     "source_steps": 8000,
@@ -33,17 +35,18 @@
     "joint_steps": 12000,
     "batch_size": 4,
     "accumulate": 4,
-    "lr": 0.0005,
+    "lr": 0.0002,
     "weight_decay": 0.01,
     "validate_every": 100,
     "checkpoint_every": 200,
     "fit_fraction": 1.0,
     "fit_sampling": "stratified_observed_days",
     "lr_schedule": "warmup_cosine",
-    "warmup_steps": 200,
+    "warmup_steps": 300,
     "min_lr_ratio": 0.05,
     "patience_validations": 10,
     "min_steps": 1000,
-    "amp": true
+    "amp": true,
+    "keep_resume_checkpoint": false
   }
 }

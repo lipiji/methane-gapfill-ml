@@ -1,0 +1,19 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_scaling_12l_baseline_v1",
+  "models": ["bert_scratch", "bert_pretrained"],
+  "network": {
+    "d_model": 768,
+    "heads": 12,
+    "layers": 12,
+    "feedforward": 3072,
+    "norm_first": true,
+    "activation": "gelu"
+  },
+  "training": {
+    "batch_size": 4,
+    "accumulate": 4,
+    "lr": 0.00015,
+    "warmup_steps": 400
+  }
+}
