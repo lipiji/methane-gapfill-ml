@@ -10,6 +10,8 @@
 #   DATA_DIR=data/FLUXNET_CH4                  # FLUXNET-CH4 ZIP 与元数据目录
 #   DEVICE=cuda                                # cuda 或 cpu（仅 smoke 用 cpu）
 #   CUDA_VISIBLE_DEVICES=0                     # 指定单张 GPU
+#   BATCH_SIZE=64                              # 可选：覆盖各配置的默认 batch_size（不设则用配置默认）
+#   ACCUMULATE=1                               # 可选：覆盖各配置的默认 accumulate（不设则用配置默认）
 #   RUN_SAITS=1                                # 1=已装 pypots 时自动跑 SAITS，0=跳过
 #   RUN_SCALING=1                              # 1=跑 12L/24L 规模消融，0=跳过
 #   RUN_EXP4=1                                 # 1=跑 14 天长缺口实验，0=跳过
@@ -25,6 +27,8 @@ STAGE="${1:-all}"
 DATA_DIR="${DATA_DIR:-data/FLUXNET_CH4}"
 DEVICE="${DEVICE:-cuda}"
 EXP12_RUN_ID="${EXP12_RUN_ID:-fluxbert_exp1_2_baseline_v1}"
+BATCH_SIZE="${BATCH_SIZE:-}"
+ACCUMULATE="${ACCUMULATE:-}"
 RUN_SAITS="${RUN_SAITS:-1}"
 RUN_SCALING="${RUN_SCALING:-1}"
 RUN_EXP4="${RUN_EXP4:-1}"
@@ -77,16 +81,23 @@ run_cfg() {
   local label="$1"
   local cfg="$2"
   shift 2
+  local extra=()
+  if [[ -n "$BATCH_SIZE" ]]; then extra+=(--batch-size "$BATCH_SIZE"); fi
+  if [[ -n "$ACCUMULATE" ]]; then extra+=(--accumulate "$ACCUMULATE"); fi
   banner "$label  [$cfg]"
-  python run_afm.py --protocol external --config "$cfg" --data-dir "$DATA_DIR" --device "$DEVICE" "$@"
+  python run_afm.py --protocol external --config "$cfg" --data-dir "$DATA_DIR" --device "$DEVICE" "${extra[@]}" "$@"
 }
 
 step_check() {
   banner "Step 2: 冻结 17 目标站 + 24 非管理性自然湿地源站核验"
+  local extra=()
+  if [[ -n "$BATCH_SIZE" ]]; then extra+=(--batch-size "$BATCH_SIZE"); fi
+  if [[ -n "$ACCUMULATE" ]]; then extra+=(--accumulate "$ACCUMULATE"); fi
   python run_afm.py --protocol external \
     --config configs/afm/fluxbert_exp1_2_baseline.json \
     --data-dir "$DATA_DIR" \
     --run-id "$EXP12_RUN_ID" \
+    "${extra[@]}" \
     --check
   python -c "
 import pandas as pd

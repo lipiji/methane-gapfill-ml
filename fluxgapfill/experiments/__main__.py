@@ -14,6 +14,8 @@ def main(argv=None):
     p.add_argument('--config', required=True)
     p.add_argument('--run-id')
     p.add_argument('--device', choices=['cpu', 'cuda'])
+    p.add_argument('--batch-size', type=int)
+    p.add_argument('--accumulate', type=int)
     for name in ['target-root', 'archive-root', 'metadata-path', 'output-root', 'feature-map']:
         p.add_argument('--'+name)
     args = p.parse_args(argv)
@@ -22,6 +24,13 @@ def main(argv=None):
         overrides['run_id'] = args.run_id
     if args.device:
         overrides['execution'] = {'device': args.device}
+    tr = {}
+    if args.batch_size is not None:
+        tr['batch_size'] = args.batch_size
+    if args.accumulate is not None:
+        tr['accumulate'] = args.accumulate
+    if tr:
+        overrides['training'] = tr
     paths = {key: getattr(args, key) for key in ['target_root', 'archive_root', 'metadata_path', 'output_root', 'feature_map'] if getattr(args, key)}
     if paths:
         overrides['data'] = paths

@@ -337,10 +337,25 @@ def test_run_afm_cli_source_run_id_override_and_saits_dict_output(tmp_path):
         '--metadata-path', str(meta),
         '--run-id', 'custom_exp3',
         '--source-run-id', 'custom_exp12',
+        '--batch-size', '64',
+        '--accumulate', '2',
     ])
     c = run_afm.configuration(args)
     assert c['run_id'] == 'custom_exp3'
     assert c['data']['source_run_id'] == 'custom_exp12'
+    assert c['training']['batch_size'] == 64
+    assert c['training']['accumulate'] == 2
+
+    # Omitting --batch-size/--accumulate keeps the config defaults
+    args_default = run_afm.parse_args([
+        '--protocol', 'external',
+        '--config', 'configs/afm/fluxbert_exp1_2_baseline.json',
+        '--data-dir', str(tmp_path),
+        '--metadata-path', str(meta),
+    ])
+    c_default = run_afm.configuration(args_default)
+    assert c_default['training']['batch_size'] == 32
+    assert c_default['training']['accumulate'] == 1
 
     # SaitsPredictor handles both raw ndarray and dict {'imputation': ndarray}
     class DummySaits:

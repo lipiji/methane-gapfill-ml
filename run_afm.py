@@ -59,6 +59,13 @@ def configuration(args):
             overrides['data'][name] = value
     if args.device:
         overrides['execution'] = {'device': args.device}
+    training_overrides = {}
+    if args.batch_size is not None:
+        training_overrides['batch_size'] = args.batch_size
+    if args.accumulate is not None:
+        training_overrides['accumulate'] = args.accumulate
+    if training_overrides:
+        overrides['training'] = training_overrides
     if args.run_id:
         overrides['run_id'] = args.run_id
     c = load_config(project_path(config), overrides, base_dir=PROJECT)
@@ -155,6 +162,8 @@ def parse_args(argv=None):
     p.add_argument('--config', help='可选；自定义实验 JSON')
     p.add_argument('--run-id', help='可选；指定已有任务目录名称')
     p.add_argument('--source-run-id', help='可选；external 模式下复用指定已有 run 的源站预训练权重')
+    p.add_argument('--batch-size', type=int, help='可选；覆盖配置中的 training.batch_size（不传则用配置默认值）')
+    p.add_argument('--accumulate', type=int, help='可选；覆盖配置中的 training.accumulate（不传则用配置默认值）')
     return p.parse_args(argv)
 
 
