@@ -312,6 +312,16 @@ def test_preln_gelu_and_keep_resume_checkpoint_cleanup(tmp_path):
     assert summary['model_spec']['norm_first'] is True
     assert summary['model_spec']['activation'] == 'gelu'
 
+    # Verify predict_windows returns float32 numpy even under bfloat16 autocast
+    from fluxgapfill.experiments.network import load_encoder, window_arguments
+    site = load_site(runner.root_for(c), 'T-01', 'baseline', c, 11)
+    records = json.loads((runner.root_for(c) / 'scenes.json').read_text())
+    enc = load_encoder(task_dir / 'best.pt', site, c, False)
+    inp = build_input(site, records[0])
+    with torch.amp.autocast('cpu', dtype=torch.bfloat16):
+        out = enc.model.predict_windows(*window_arguments([inp]))
+    assert out.dtype == np.float32 and np.isfinite(out).all()
+
 
 def test_run_afm_cli_source_run_id_override_and_saits_dict_output(tmp_path):
     import run_afm

@@ -11,9 +11,9 @@
     "activation": "gelu"
   },
   "training": {
-    "batch_size": 2,
-    "accumulate": 8,
-    "lr": 0.0001,
+    "batch_size": 8,
+    "accumulate": 4,
+    "lr": 0.00012,
     "warmup_steps": 500
   }
 }

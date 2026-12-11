@@ -495,12 +495,25 @@ class _FluxSeqBase(BaseModel):
             raise ValueError('Window values, masks and timestamps must align')
         if np.isnat(timestamps).any():
             raise ValueError('Window timestamps must be finite')
+        # Fast path for regular 30-min grids: reuse cached relative-time encoding
+        # (bit-for-bit identical to _gather_window).
+        visible = np.where(observed, fch4, 0.).astype(np.float32)
+        obs_f = observed.astype(np.float32)
+        diffs = np.diff(timestamps, axis=1)
+        if diffs.size == 0 or (diffs == _STEP).all():
+            cache_key = (self.seq_len, self._center_pos, self.n_time_freq)
+            cached = getattr(self, '_regular_time_enc_cache', None)
+            if cached is None or cached[0] != cache_key:
+                delta = np.arange(self.seq_len, dtype=np.int64) - self._center_pos
+                cached = (cache_key, _time_encoding(delta, self.n_time_freq))
+                self._regular_time_enc_cache = cached
+            te = np.broadcast_to(cached[1][None, :, :], (shape[0], shape[1], cached[1].shape[-1]))
+            static = np.concatenate([features, te], axis=-1).astype(np.float32)
+            return static, visible, obs_f
         steps = np.rint((timestamps.reshape(-1)-_EPOCH)/_STEP).astype(np.int64)
         idx = np.arange(steps.size).reshape(shape)
-        # Hidden NaNs must not survive multiplication by a zero observation flag.
-        visible = np.where(observed, fch4, 0.)
         return self._gather_window(idx, steps, features.reshape(-1, features.shape[-1]),
-                                   visible.reshape(-1), observed.reshape(-1))
+                                   visible.reshape(-1), obs_f.reshape(-1))
 
     def forward_windows(self, static, fch4, provided):
         """Shared differentiable prediction core for both training workflows."""
@@ -524,7 +537,7 @@ class _FluxSeqBase(BaseModel):
         self.net_.eval()
         with torch.inference_mode():
             static, values, flags = (torch.as_tensor(a, device=device) for a in arrays)
-            return self.forward_windows(static, values, flags.bool()).cpu().numpy()
+            return self.forward_windows(static, values, flags.bool()).float().cpu().numpy()
 
     def fit(self, X, y, sampling_pmf=None, device=None, checkpoint=None,
             seed=None, valid_set=None):

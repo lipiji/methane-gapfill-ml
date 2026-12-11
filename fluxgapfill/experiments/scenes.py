@@ -125,9 +125,10 @@ def build_input(site, record, y_norm=None):
     observed = np.isfinite(y)
     mu, sd = (site.state['y_mean'], site.state['y_std']) if y_norm is None else y_norm
     visible = np.where(observed, (y-mu)/sd, 0.).astype(np.float32)
-    drivers = site.frame[['SW_IN_F', 'VPD_F', 'TA_F']].iloc[a:b].to_numpy(float)
+    timestamps = site.timestamps[a:b] if site.timestamps is not None else site.frame.timestamp.iloc[a:b].to_numpy()
+    drivers = site.drivers[a:b] if site.drivers is not None else site.frame[['SW_IN_F', 'VPD_F', 'TA_F']].iloc[a:b].to_numpy(float)
     return SceneInput(site.x[a:b].copy(), visible, observed, query,
-                      site.frame.timestamp.iloc[a:b].to_numpy(), drivers, float(mu), float(sd))
+                      timestamps, drivers, float(mu), float(sd))
 
 
 def truth(site, record):
@@ -141,27 +142,29 @@ class TrainingSampler:
         self.c = c
         self.rng = np.random.default_rng(seed)
         self.eligible = {}
-        window = c['scenes']['window']
+        self.cum_finite = {}
+        self.gaps = tuple(c['scenes']['gaps'])
+        self.window = int(c['scenes']['window'])
         for s in self.sites:
             a, b = s.bounds['fit']
             counts = np.r_[0, np.cumsum(np.isfinite(s.y))]
-            starts = np.arange(a, b-window+1)
-            starts = starts[counts[starts+window]-counts[starts] > 0]
+            starts = np.arange(a, b-self.window+1)
+            starts = starts[counts[starts+self.window]-counts[starts] > 0]
             if not len(starts):
                 raise ValueError(f'{s.site}: no train windows with retained labels')
             self.eligible[s.site] = starts
+            self.cum_finite[s.site] = counts
 
     def sample(self):
         # Uniform by site, not by number of observations.
         s = self.sites[int(self.rng.integers(len(self.sites)))]
-        w = self.c['scenes']['window']
-        a = int(self.rng.choice(self.eligible[s.site]))
-        gap = int(self.rng.choice(self.c['scenes']['gaps']))
-        starts = np.arange(a, a+w-gap+1)
-        finite = np.isfinite(s.y[a:a+w])
-        counts = np.r_[0, np.cumsum(finite)]
-        starts = starts[counts[starts-a+gap]-counts[starts-a] > 0]
-        start = int(self.rng.choice(starts))
+        w = self.window
+        elig = self.eligible[s.site]
+        a = int(elig[int(self.rng.integers(len(elig)))])
+        gap = self.gaps[int(self.rng.integers(len(self.gaps)))]
+        cs = self.cum_finite[s.site]
+        valid_offsets = np.flatnonzero((cs[a+gap:a+w+1] - cs[a:a+w-gap+1]) > 0)
+        start = a + int(valid_offsets[int(self.rng.integers(len(valid_offsets)))])
         r = _record(s.site, 0, 'fit', 'training', start, gap, a, w, 0)
         inp = build_input(s, r)
         y = (s.y[a:a+w]-inp.y_mean)/inp.y_std

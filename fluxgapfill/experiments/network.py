@@ -54,7 +54,8 @@ def window_arguments(inputs):
 def forward_batch(model, inputs):
     arrays = model.window_arrays(*window_arguments(inputs))
     device = next(model.net_.parameters()).device
-    static, values, flags = (torch.as_tensor(a, device=device) for a in arrays)
+    nb = device.type == 'cuda'
+    static, values, flags = (torch.as_tensor(a).to(device, non_blocking=nb) for a in arrays)
     return model.forward_windows(static, values, flags.bool())
 
 
@@ -99,16 +100,27 @@ def validation_rows(sites, records, c):
     return rows
 
 
-def validation_score(model, rows, device, batch_size):
+def prepare_validation_batches(rows, batch_size):
+    """Precompute validation inputs and ground truth once per training run."""
+    batches = []
+    for start in range(0, len(rows), batch_size):
+        subset = rows[start:start+batch_size]
+        inputs = [build_input(s, r) for s, r in subset]
+        truths = [truth(s, r) for s, r in subset]
+        batches.append((subset, inputs, truths))
+    return batches
+
+
+def validation_score(model, rows, device, batch_size, precomputed=None, amp_dtype=None):
     model.net_.eval()
     errors = []
-    with torch.inference_mode():
-        for start in range(0, len(rows), batch_size):
-            subset = rows[start:start+batch_size]
-            inputs = [build_input(s, r) for s, r in subset]
+    batches = precomputed if precomputed is not None else prepare_validation_batches(rows, batch_size)
+    use_amp = amp_dtype is not None and torch.device(device).type == 'cuda'
+    ctx = torch.amp.autocast('cuda', dtype=amp_dtype) if use_amp else nullcontext()
+    with torch.inference_mode(), ctx:
+        for subset, inputs, truths in batches:
             outputs = model.predict_windows(*window_arguments(inputs))
-            for (s, r), inp, output in zip(subset, inputs, outputs):
-                y = truth(s, r)
+            for (s, r), inp, y, output in zip(subset, inputs, truths, outputs):
                 good = np.isfinite(y)
                 pred = output[inp.query]
                 errors.append((s.site, r['gap_steps'], float(np.mean(np.abs(pred[good]-(y[good]-inp.y_mean)/inp.y_std)))))
@@ -173,13 +185,25 @@ def train_encoder(sites, records, c, seed, directory, steps, causal=False,
     if device.type == 'cuda':
         torch.cuda.manual_seed_all(init_seed)
         torch.cuda.reset_peak_memory_stats(device)
-    # Disable benchmarking for reproducibility; remaining device nondeterminism is recorded.
+    # Disable benchmarking for reproducibility; enable TF32 on Ampere+ GPUs.
     torch.backends.cudnn.benchmark = False
+    if device.type == 'cuda':
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
     flux_model = create_model(sites[0].x.shape[1], c, causal)
     model = flux_model.net_
     spec = model_spec(flux_model)
     cfg = c['training']
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'], weight_decay=cfg['weight_decay'])
+    if device.type == 'cuda':
+        try:
+            optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'],
+                                          weight_decay=cfg['weight_decay'], fused=True)
+        except (TypeError, RuntimeError):
+            optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'],
+                                          weight_decay=cfg['weight_decay'])
+    else:
+        optimizer = torch.optim.AdamW(model.parameters(), lr=cfg['lr'],
+                                      weight_decay=cfg['weight_decay'])
     scheduler = _build_scheduler(optimizer, cfg, steps)
     use_amp = bool(cfg.get('amp', False)) and device.type == 'cuda'
     amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
@@ -188,6 +212,7 @@ def train_encoder(sites, records, c, seed, directory, steps, causal=False,
     source_sampler = TrainingSampler(joint_sources, c, seed_for(seed, 'joint_sampler')) if joint_sources else None
     choice_rng = np.random.default_rng(seed_for(seed, 'joint_choice'))
     rows = validation_rows(sites, records, c)
+    val_batches = prepare_validation_batches(rows, cfg['batch_size'])
     best, best_state, history, step, previous_seconds = float('inf'), None, [], 0, 0.
     no_improve, stopped_early = 0, False
     pool_counts = {'primary_pool_microbatches': 0, 'joint_source_microbatches': 0}
@@ -225,7 +250,9 @@ def train_encoder(sites, records, c, seed, directory, steps, causal=False,
             selected = source_sampler if source_sampler and choice_rng.random() < cfg['joint_source_probability'] else sampler
             pool_counts['joint_source_microbatches' if selected is source_sampler else 'primary_pool_microbatches'] += 1
             inputs, y, mask = selected.batch_scenes(cfg['batch_size'])
-            y, mask = (torch.as_tensor(v, device=device) for v in (y, mask))
+            nb = device.type == 'cuda'
+            y = torch.as_tensor(y).to(device, non_blocking=nb)
+            mask = torch.as_tensor(mask).to(device, non_blocking=nb)
             ctx = torch.amp.autocast('cuda', dtype=amp_dtype) if use_amp else nullcontext()
             with ctx:
                 output = forward_batch(flux_model, inputs)
@@ -255,7 +282,9 @@ def train_encoder(sites, records, c, seed, directory, steps, causal=False,
                  'lr': step_lr,
                  'elapsed_seconds': previous_seconds+time.perf_counter()-started}
         if step % cfg['validate_every'] == 0 or step == steps:
-            score = validation_score(flux_model, rows, device, cfg['batch_size'])
+            score = validation_score(flux_model, rows, device, cfg['batch_size'],
+                                     precomputed=val_batches,
+                                     amp_dtype=amp_dtype if use_amp else None)
             if not np.isfinite(score):
                 raise RuntimeError(f'{directory.name}: non-finite selection NMAE at update {step}')
             entry['selection_loss'] = score

@@ -295,6 +295,14 @@ class SiteData:
     x: np.ndarray
     y: np.ndarray
     state: dict
+    timestamps: np.ndarray = None
+    drivers: np.ndarray = None
+
+    def __post_init__(self):
+        if self.timestamps is None:
+            self.timestamps = self.frame['timestamp'].to_numpy()
+        if self.drivers is None:
+            self.drivers = self.frame[['SW_IN_F', 'VPD_F', 'TA_F']].to_numpy(dtype=float, copy=True)
 
 
 def load_site(root, site, group, c, seed):
