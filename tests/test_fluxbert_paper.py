@@ -354,7 +354,7 @@ def test_run_afm_cli_source_run_id_override_and_saits_dict_output(tmp_path):
         '--metadata-path', str(meta),
     ])
     c_default = run_afm.configuration(args_default)
-    assert c_default['training']['batch_size'] == 32
+    assert c_default['training']['batch_size'] == 64
     assert c_default['training']['accumulate'] == 1
 
     # SaitsPredictor handles both raw ndarray and dict {'imputation': ndarray}
