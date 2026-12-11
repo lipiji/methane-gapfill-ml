@@ -11,6 +11,11 @@ from fluxgapfill.metrics import metric_dict
 class BaseModel(object):
     """Base class for all models."""
 
+    # When True: 'all' excludes TIMESTAMP_END/year and the temporal 'delta'
+    # uses a global time origin. Legacy models (and old pickles, which fall
+    # back to this class attribute) keep the original behaviour.
+    clean_features = False
+
     def __init__(self, predictor_subset, cv=5, n_iter=20, inner_n_jobs=1):
         self.predictor_subset = predictor_subset
         self.cv = cv
@@ -22,12 +27,16 @@ class BaseModel(object):
         X = X.copy()
         predictor_subset = self.predictor_subset.copy()
         if 'all' in predictor_subset:
-            predictor_subset = add_all_predictors(predictor_subset, X.columns)
+            predictor_subset = add_all_predictors(
+                predictor_subset, X.columns,
+                exclude=CLEAN_EXCLUDE if self.clean_features else ()
+            )
         
         use_temporal = 'temporal' in predictor_subset
         if use_temporal:
             X_temporal = get_temporal_predictors(
-                X['TIMESTAMP_END']
+                X['TIMESTAMP_END'],
+                fixed_reference=self.clean_features
             )
             predictor_subset.remove('temporal')
 

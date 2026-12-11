@@ -23,7 +23,10 @@ except ImportError:
     _CUML_AVAILABLE = False
 
 from .base import BaseModel
-from .transformer import FluxBERT, FluxGPT
+from .transformer import (
+    FluxBERT, FluxGPT, FluxBERTv2_S, FluxBERTv2_M, FluxBERTv2_L,
+    FluxBERTv2_XL, FluxBERTv2_M_ctx128, FluxBERTv2_M_ctx256,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +390,25 @@ class XGBoost(BaseModel):
         return self.model.predict(X)
 
 
+# Baselines with the cleaned feature pipeline (no TIMESTAMP_END/year in 'all',
+# global temporal origin). Separate names => separate model directories, so
+# legacy models are never overwritten or mixed in.
+class LassoClean(Lasso):
+    clean_features = True
+
+
+class ANNClean(ANN):
+    clean_features = True
+
+
+class RandomForestClean(RandomForest):
+    clean_features = True
+
+
+class XGBoostClean(XGBoost):
+    clean_features = True
+
+
 def get_model_class(model):
     model_dict = {
         "lasso": Lasso,
@@ -395,5 +417,18 @@ def get_model_class(model):
         "xgb": XGBoost,
         "bert": FluxBERT,
         "gpt": FluxGPT,
+        # cleaned baselines
+        "lasso_c": LassoClean,
+        "ann_c": ANNClean,
+        "rf_c": RandomForestClean,
+        "xgb_c": XGBoostClean,
+        # FluxBERT v2 and size / context presets
+        "bert2": FluxBERTv2_M,
+        "bert2_s": FluxBERTv2_S,
+        "bert2_m": FluxBERTv2_M,
+        "bert2_l": FluxBERTv2_L,
+        "bert2_xl": FluxBERTv2_XL,
+        "bert2_m_ctx128": FluxBERTv2_M_ctx128,
+        "bert2_m_ctx256": FluxBERTv2_M_ctx256,
     }
     return model_dict[model]

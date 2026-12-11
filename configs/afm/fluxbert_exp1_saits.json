@@ -1,0 +1,5 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_exp1_saits_baseline_v1",
+  "models": ["saits"]
+}

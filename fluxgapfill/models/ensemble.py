@@ -1,5 +1,7 @@
+import json
 import numpy as np
 import pickle as pkl
+from pathlib import Path
 from collections import defaultdict
 from ngboost.distns.normal import Normal
 from ngboost.distns.laplace import Laplace
@@ -7,15 +9,31 @@ from ngboost.distns.laplace import Laplace
 from fluxgapfill.metrics import metric_dict
 
 
+def site_n_train(site_dir):
+    """Number of train/valid pairs recorded by preprocess (args.json), or None."""
+    path = Path(site_dir) / 'args.json'
+    if not path.exists():
+        return None
+    try:
+        with path.open() as f:
+            return int(json.load(f).get('n_train') or 0) or None
+    except (ValueError, OSError):
+        return None
+
+
 class EnsembleModel(object):
-    def __init__(self, model_dir, use_iterator=False):
+    def __init__(self, model_dir, use_iterator=False, n_members=None):
+        """n_members: if given, use exactly model1.pkl..model{n}.pkl and fail if
+        any is missing; stale extra files (e.g. model6-10 left over from an
+        earlier run with more folds) are then ignored. None = legacy glob."""
         self.model_dir = model_dir
         self.model_name = model_dir.parent.name
         self.use_iterator = use_iterator
+        self.n_members = n_members
         # Load all models from directory.
         if use_iterator:
             def _iterator():
-                for model_path in self.model_dir.glob("*.pkl"):
+                for model_path in self._model_paths():
                     with open(model_path, 'rb') as f:
                         yield model_path.stem, pkl.load(f)
 
@@ -24,12 +42,23 @@ class EnsembleModel(object):
 
         else:
             self.split2model = {}
-            for model_path in self.model_dir.glob("*.pkl"):
+            for model_path in self._model_paths():
                 with open(model_path, 'rb') as f:
                     model = pkl.load(f)
                 self.split2model[model_path.stem] = model
             # Assume every model in the ensemble has the same set of predictors
             self._predictors = model.predictors
+
+    def _model_paths(self):
+        if self.n_members is None:
+            return list(self.model_dir.glob("*.pkl"))
+        paths = [self.model_dir / f'model{i + 1}.pkl'
+                 for i in range(self.n_members)]
+        missing = [p.name for p in paths if not p.exists()]
+        if missing:
+            raise ValueError(f'Missing ensemble members in {self.model_dir}: '
+                             f'{missing}')
+        return paths
 
     @property
     def predictors(self):
@@ -66,8 +95,15 @@ class EnsembleModel(object):
         ensemble_pred = np.mean(model_preds, axis=0)
         return ensemble_pred
 
+    def set_anchors(self, X, y):
+        """Give anchor-based members (FluxBERT) every observed row of X as
+        context, without retraining. Members without anchors are untouched."""
+        for _, model in self.split2model.items():
+            if hasattr(model, 'set_anchors'):
+                model.set_anchors(X, y)
+
     def predict_dist(self, X, distribution="laplace",
-                     uncertainty_scale=None):
+                     uncertainty_scale=None, model_preds=None):
         """Predict a distribution parametrized by the mean and variance
         of the ensemble model predictions on inputs X.
 
@@ -77,7 +113,8 @@ class EnsembleModel(object):
         uncertainty_scale (float): Optional platt scale value to scale
                                    uncertainties.
         """
-        model_preds = self.predict_individual(X)
+        model_preds = (self.predict_individual(X) if model_preds is None
+                       else model_preds)
 
         ensemble_mean = np.mean(model_preds, axis=0)
         ensemble_var = np.var(model_preds, axis=0)

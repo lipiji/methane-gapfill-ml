@@ -8,11 +8,19 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .config import MET, needs_source
+from .config import BASELINE_MET, MET, SOIL_FEATURE_GROUPS, needs_source
 from .io import atomic_frame, atomic_json, file_hash, seed_for
 
 SPLITS = ['fit', 'selection', 'calibration', 'test']
 SOIL = ['soil_temperature', 'water_table_depth', 'soil_water_content']
+
+
+def met_columns(group):
+    return BASELINE_MET if group in {'baseline', 'baseline_soil_hydro'} else MET
+
+
+def uses_soil(features):
+    return any(f in SOIL_FEATURE_GROUPS for f in features)
 
 
 def read_metadata(path):
@@ -140,7 +148,7 @@ def prepare_inventory(c, root):
     root = Path(root)
     meta = read_metadata(c['data']['metadata_path'])
     mappings = feature_mapping(c['data']['feature_map'])
-    use_soil = 'soil_hydro_v2' in c['features']
+    use_soil = uses_soil(c['features'])
     rows, inputs, sites, split_rows, feature_rows = [], {}, {}, [], []
     max_rows = c['data']['max_rows']
     metadata_warnings = [{'site': site, 'field': 'SITE_CLASSIFICATION',
@@ -148,6 +156,17 @@ def prepare_inventory(c, root):
                           'warning': 'Mangrove classification at absolute latitude > 40; verify original metadata. No automatic correction.'}
                          for site, m in meta.items()
                          if m.get('SITE_CLASSIFICATION', '').lower() == 'mangrove' and abs(m['LAT']) > 40]
+    excluded = set(c['data']['excluded_source_sites'])
+
+    def nearest_target_info(site_id):
+        m = meta.get(site_id)
+        if not m:
+            return '', np.nan
+        targets_with_meta = [t for t in sorted(excluded) if t in meta and t != site_id]
+        if not targets_with_meta:
+            return '', np.nan
+        best_t = min(targets_with_meta, key=lambda t: distance_km(m, meta[t]))
+        return best_t, round(distance_km(m, meta[best_t]), 3)
 
     def add(site, path, role):
         frame = read_raw(path, max_rows)
@@ -180,11 +199,15 @@ def prepare_inventory(c, root):
         inputs[str(Path(path).resolve())] = file_hash(path)
         sites[site] = role
         info = meta.get(site, {})
+        nt_site, nt_km = nearest_target_info(site) if role == 'source' else ('', np.nan)
         rows.append({'site': site, 'role': role, 'reason': 'included',
                      'rows': len(out), 'observed': int(out.FCH4.notna().sum()),
                      'fit_observed': nf, 'lat': info.get('LAT'), 'lon': info.get('LON'),
                      'class': info.get('SITE_CLASSIFICATION', ''),
+                     'igbp': info.get('IGBP', ''),
+                     'site_name': info.get('SITE_NAME', ''),
                      'policy': info.get('FLUXNET-CH4_DATA_POLICY', ''),
+                     'nearest_target': nt_site, 'nearest_target_km': nt_km,
                      'input_sha256': inputs[str(Path(path).resolve())]})
         for split, (a, b) in bounds.items():
             split_rows.append({'site': site, 'split': split, 'start': a, 'stop': b,
@@ -201,7 +224,6 @@ def prepare_inventory(c, root):
     if needs_source(c):
         if not meta or not c['data']['archive_root']:
             raise ValueError('Pretraining requires metadata_path and archive_root for source audit')
-        excluded = set(c['data']['excluded_source_sites'])
         missing = excluded - set(meta)
         if missing:
             raise ValueError(f'Excluded target coordinates missing: {sorted(missing)}')
@@ -239,16 +261,24 @@ def prepare_inventory(c, root):
                     n += 1
                     continue
             info = meta.get(site, {})
+            nt_site, nt_km = nearest_target_info(site)
             rows.append({'site': site, 'role': 'excluded', 'reason': reason,
                          'lat': info.get('LAT'), 'lon': info.get('LON'),
                          'class': info.get('SITE_CLASSIFICATION', ''),
-                         'policy': info.get('FLUXNET-CH4_DATA_POLICY', '')})
+                         'igbp': info.get('IGBP', ''),
+                         'site_name': info.get('SITE_NAME', ''),
+                         'policy': info.get('FLUXNET-CH4_DATA_POLICY', ''),
+                         'nearest_target': nt_site, 'nearest_target_km': nt_km})
         if not n:
             raise ValueError('No eligible source sites; inspect metadata/policy/distance/support rules')
     for key in ['metadata_path', 'feature_map']:
         if c['data'][key]:
             inputs[c['data'][key]] = file_hash(c['data'][key])
-    atomic_frame(pd.DataFrame(rows), root / 'inventory.csv')
+    inv = pd.DataFrame(rows)
+    atomic_frame(inv, root / 'inventory.csv')
+    atomic_frame(inv[inv.role == 'target'].reset_index(drop=True), root / 'target_sites.csv')
+    atomic_frame(inv[inv.role == 'source'].reset_index(drop=True), root / 'source_sites.csv')
+    atomic_frame(inv[inv.role == 'excluded'].reset_index(drop=True), root / 'site_exclusion_log.csv')
     atomic_frame(pd.DataFrame(split_rows), root / 'splits.csv')
     atomic_frame(pd.DataFrame(feature_rows), root / 'feature_availability.csv')
     atomic_json(root / 'input_hashes.json', inputs)
@@ -273,13 +303,25 @@ def load_site(root, site, group, c, seed):
     y = frame.FCH4.to_numpy(dtype=float, copy=True)
     a, b = bounds['fit']
     # Whole-day block subsampling; omitted training labels cannot be anchors.
+    sampling_mode = c['training'].get('fit_sampling', 'uniform_days')
     if c['training']['fit_fraction'] < 1:
-        blocks = np.arange((b-a+47)//48)
+        n_blocks = (b-a+47)//48
+        day_ids = np.arange(b-a)//48
         rng = np.random.default_rng(seed_for(seed, site, 'fit_fraction'))
-        selected = rng.choice(blocks, max(1, int(np.ceil(len(blocks)*c['training']['fit_fraction']))), replace=False)
-        allowed = np.isin(np.arange(b-a)//48, selected)
+        if sampling_mode == 'stratified_observed_days':
+            obs_blocks = np.array([blk for blk in range(n_blocks)
+                                   if np.isfinite(y[a+blk*48:min(b, a+(blk+1)*48)]).any()], dtype=int)
+            if len(obs_blocks) < 2:
+                raise ValueError(f'{site}: too few observed days in fit split for stratified sampling')
+            n_pick = min(len(obs_blocks), max(2, int(round(len(obs_blocks)*c['training']['fit_fraction']))))
+            strata = np.array_split(obs_blocks, n_pick)
+            selected = np.array([int(rng.choice(st)) for st in strata], dtype=int)
+        else:
+            blocks = np.arange(n_blocks)
+            selected = rng.choice(blocks, max(1, int(np.ceil(len(blocks)*c['training']['fit_fraction']))), replace=False)
+        allowed = np.isin(day_ids, selected)
         y[a:b][~allowed] = np.nan
-    cols = MET + (SOIL if group == 'soil_hydro_v2' else [])
+    cols = met_columns(group) + (SOIL if group in SOIL_FEATURE_GROUPS else [])
     raw = frame[cols].to_numpy(dtype=float)
     fit = raw[a:b]
     # In low-data experiments preprocess statistics use only retained days.
@@ -303,5 +345,6 @@ def load_site(root, site, group, c, seed):
         raise ValueError(f'{site}: insufficient variance/observations in allowed fit labels')
     state = {'columns': cols, 'mean': means.tolist(), 'std': stds.tolist(),
              'active': active.tolist(), 'y_mean': float(observed.mean()),
-             'y_std': float(observed.std()), 'fit_fraction': c['training']['fit_fraction']}
+             'y_std': float(observed.std()), 'fit_fraction': c['training']['fit_fraction'],
+             'fit_sampling': sampling_mode, 'fit_observed_retained': int(len(observed))}
     return SiteData(site, frame, bounds, x, y, state)

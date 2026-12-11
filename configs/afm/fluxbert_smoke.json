@@ -1,0 +1,51 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_smoke_cpu_v1",
+  "publication": false,
+  "data": {
+    "target_sites": ["US-Myb", "SE-Deg"],
+    "source_limit": 2,
+    "source_min_fit_observations": 200,
+    "max_rows": 12000
+  },
+  "seeds": [11],
+  "models": ["linear", "xgb", "xgb_anchor", "bert_scratch", "bert_zeroshot", "bert_zeroshot_cal", "bert_pretrained"],
+  "scenes": {
+    "window": 48,
+    "gaps": [1, 12, 36],
+    "max_gaps": 4,
+    "min_summary_gaps": 2,
+    "realistic_fractions": []
+  },
+  "network": {
+    "d_model": 24,
+    "heads": 2,
+    "layers": 1,
+    "feedforward": 48,
+    "time_frequencies": 3
+  },
+  "training": {
+    "source_steps": 6,
+    "target_steps": 6,
+    "long_steps": 12,
+    "joint_steps": 12,
+    "batch_size": 2,
+    "accumulate": 1,
+    "validate_every": 2,
+    "checkpoint_every": 2,
+    "warmup_steps": 2,
+    "patience_validations": 2,
+    "min_steps": 2,
+    "amp": false,
+    "train_windows": 40,
+    "xgb_trials": 2,
+    "validation_gaps": 2
+  },
+  "evaluation": {
+    "bootstrap": 100
+  },
+  "execution": {
+    "device": "cpu",
+    "threads": 2
+  }
+}

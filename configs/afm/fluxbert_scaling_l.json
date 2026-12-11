@@ -1,0 +1,14 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_scaling_l_baseline_v1",
+  "models": ["bert_scratch", "bert_pretrained"],
+  "network": {
+    "d_model": 192,
+    "heads": 8,
+    "layers": 6,
+    "feedforward": 384
+  },
+  "training": {
+    "lr": 0.0003
+  }
+}

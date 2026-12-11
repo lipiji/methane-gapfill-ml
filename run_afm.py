@@ -53,7 +53,7 @@ def configuration(args):
     if not metadata.is_file():
         raise ValueError(f'元数据文件不存在：{metadata}')
     overrides = {'data': {'archive_root': str(directory), 'metadata_path': str(metadata)}}
-    for name in ['target_root', 'output_root']:
+    for name in ['target_root', 'output_root', 'source_run_id']:
         value = getattr(args, name)
         if value:
             overrides['data'][name] = value
@@ -154,6 +154,7 @@ def parse_args(argv=None):
     p.add_argument('--output-root', help='可选；默认 data/afm_runs')
     p.add_argument('--config', help='可选；自定义实验 JSON')
     p.add_argument('--run-id', help='可选；指定已有任务目录名称')
+    p.add_argument('--source-run-id', help='可选；external 模式下复用指定已有 run 的源站预训练权重')
     return p.parse_args(argv)
 
 

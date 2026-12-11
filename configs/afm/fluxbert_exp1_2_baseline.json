@@ -1,0 +1,5 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_exp1_2_baseline_v1",
+  "models": ["linear", "xgb", "xgb_anchor", "bert_scratch", "bert_zeroshot", "bert_zeroshot_cal", "bert_pretrained"]
+}

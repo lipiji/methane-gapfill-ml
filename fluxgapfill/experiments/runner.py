@@ -70,7 +70,8 @@ def prepare(c):
     support_frame = pd.DataFrame(supports)
     counts = support_frame[support_frame.scenario == 'fixed'].groupby(['site', 'seed', 'split']).selected_gaps.sum().reset_index()
     atomic_frame(counts[counts.selected_gaps == 0], root/'unsupported_splits.csv')
-    prepared = [root/'inventory.csv', root/'splits.csv', root/'site_roles.json',
+    prepared = [root/'inventory.csv', root/'target_sites.csv', root/'source_sites.csv',
+                root/'site_exclusion_log.csv', root/'splits.csv', root/'site_roles.json',
                 root/'input_hashes.json', root/'scenes.json', root/'support.csv', root/'metadata_warnings.csv',
                 root/'unsupported_splits.csv', root/'feature_availability.csv'] + [root/'sites'/f'{s}.parquet' for s in roles]
     manifest.update(prepared=True, prepared_artifacts={str(p.relative_to(root)): file_hash(p) for p in prepared})
@@ -147,9 +148,15 @@ def source_directory(root, feature, seed, causal):
     return root/'sources'/f'{feature}__{seed}__{"causal" if causal else "bidirectional"}'
 
 
+def resolve_source_directory(c, feature, seed, causal):
+    ref_run = c['data'].get('source_run_id')
+    base = Path(c['data']['output_root'])/ref_run if ref_run else root_for(c)
+    return source_directory(base, feature, seed, causal)
+
+
 def train(c):
     from .baselines import preflight_optional, train_saits, train_tree
-    from .network import train_encoder
+    from .network import compute_source_y_stats, train_encoder
     root = root_for(c)
     check_manifest(c)
     require_frozen(c)
@@ -168,15 +175,30 @@ def train(c):
             source_config['training']['fit_fraction'] = 1.  # target-label efficiency does not reduce source data
             sources = [load_site(root, site, feature, source_config, seed) for site, role in roles.items() if role == 'source']
             for causal in [False, True]:
-                model_names = ['gpt_pretrained', 'causal_pretrained'] if causal else ['bert_pretrained']
+                model_names = (['gpt_pretrained', 'causal_pretrained'] if causal
+                               else ['bert_pretrained', 'bert_zeroshot', 'bert_zeroshot_cal'])
                 if not any(name in c['models'] for name in model_names):
                     continue
-                directory = source_directory(root, feature, seed, causal)
-                if not completed(directory):
+                directory = resolve_source_directory(c, feature, seed, causal)
+                if c['data'].get('source_run_id'):
+                    if not completed(directory):
+                        raise RuntimeError(f'Referenced source_run_id checkpoint not complete: {directory}')
+                    stats_path = directory/'source_y_stats.json'
+                    if not stats_path.exists():
+                        raise RuntimeError(f'Referenced source_run_id missing source_y_stats.json: {directory}')
+                    src_stats = read_json(stats_path)
+                    expected_sources = sorted(s.site for s in sources)
+                    if src_stats.get('source_sites') != expected_sources:
+                        raise RuntimeError(f'Referenced source_run_id source pool differs from current run: {directory}')
+                    print(f'Reusing verified source checkpoint: {directory}', flush=True)
+                elif not completed(directory):
                     print(f'Pretraining {feature}, seed {seed}, causal={causal}', flush=True)
                     train_encoder(sources, seed_records, c, seed, directory, c['training']['source_steps'], causal)
                     atomic_json(directory/'preprocessing.json', {s.site: s.state for s in sources})
-                    mark_complete(directory, [directory/n for n in ['best.pt', 'last.pt', 'preprocessing.json', 'learning_curve.csv', 'training_summary.json']])
+                    atomic_json(directory/'source_y_stats.json', compute_source_y_stats(sources))
+                    mark_complete(directory, [directory/n for n in ['best.pt', 'last.pt', 'preprocessing.json',
+                                                                     'source_y_stats.json', 'learning_curve.csv',
+                                                                     'training_summary.json']])
             for site_name in c['data']['target_sites']:
                 site = load_site(root, site_name, feature, c, seed)
                 for model in c['models']:
@@ -194,9 +216,24 @@ def train(c):
                     elif model == 'saits':
                         train_saits(site, seed_records, c, seed, directory)
                         files += [directory/'saits.pt']
+                    elif model in ['bert_zeroshot', 'bert_zeroshot_cal']:
+                        src_dir = resolve_source_directory(c, feature, seed, False)
+                        src_ckpt = src_dir/'best.pt'
+                        src_stats = read_json(src_dir/'source_y_stats.json')
+                        strict = (model == 'bert_zeroshot')
+                        atomic_json(directory/'training_summary.json', {
+                            'training': 'none_zeroshot', 'model': model,
+                            'zero_shot_mode': 'strict_source_scale' if strict else 'target_site_scale_calibration',
+                            'source_checkpoint': str(src_ckpt),
+                            'source_checkpoint_sha256': file_hash(src_ckpt),
+                            'source_run_id': c['data'].get('source_run_id') or c['run_id'],
+                            'source_y_stats': src_stats if strict else None,
+                            'target_fch4_used_in_training': False,
+                            'target_fch4_used_in_normalization': not strict,
+                        })
                     elif model not in ['linear', 'mds']:
                         causal = is_causal_model(model)
-                        initialize = source_directory(root, feature, seed, causal)/'best.pt' if model.endswith('pretrained') else None
+                        initialize = resolve_source_directory(c, feature, seed, causal)/'best.pt' if model.endswith('pretrained') else None
                         steps = c['training']['long_steps' if model.endswith('_long') else 'joint_steps' if model == 'bert_joint' else 'target_steps']
                         train_encoder([site], seed_records, c, seed, directory, steps, causal,
                                       initialize=initialize, joint_sources=sources if model == 'bert_joint' else None)
@@ -229,6 +266,7 @@ def predict(c, splits=('calibration', 'test')):
         if completed(directory, 'predicted.json'):
             continue
         site = load_site(root, site_name, feature, c, seed)
+        y_norm = None
         if model == 'linear':
             predictor = Linear()
         elif model == 'mds':
@@ -237,6 +275,12 @@ def predict(c, splits=('calibration', 'test')):
             predictor = joblib.load(directory/'model.joblib')
         elif model == 'saits':
             predictor = load_saits(directory/'saits.pt', site, c)
+        elif model in ['bert_zeroshot', 'bert_zeroshot_cal']:
+            src_dir = resolve_source_directory(c, feature, seed, False)
+            predictor = load_encoder(src_dir/'best.pt', site, c, False)
+            if model == 'bert_zeroshot':
+                src_stats = read_json(src_dir/'source_y_stats.json')
+                y_norm = (src_stats['pooled_mean'], src_stats['pooled_std'])
         else:
             predictor = load_encoder(directory/'best.pt', site, c, is_causal_model(model))
         selected = [r for r in records if r['site'] == site_name and r['seed'] == seed and r['split'] in splits]
@@ -247,7 +291,7 @@ def predict(c, splits=('calibration', 'test')):
         started = time.perf_counter()
         for start in range(0, len(selected), size):
             subset = selected[start:start+size]
-            inputs = [build_input(site, r) for r in subset]
+            inputs = [build_input(site, r, y_norm=y_norm) for r in subset]
             predictions = predictor.predict(inputs)
             for record, inp, values in zip(subset, inputs, predictions):
                 if len(values) != record['gap_steps']:
@@ -255,14 +299,20 @@ def predict(c, splits=('calibration', 'test')):
                 target = truth(site, record)
                 query_indices = np.flatnonzero(inp.query)
                 context = np.flatnonzero(inp.observed)
-                anchors = int(bool((context < query_indices[0]).any()))+int(bool((context > query_indices[-1]).any()))
+                left_ctx = context[context < query_indices[0]]
+                right_ctx = context[context > query_indices[-1]]
+                left_dist = float(query_indices[0] - left_ctx[-1]) if len(left_ctx) else np.nan
+                right_dist = float(right_ctx[0] - query_indices[-1]) if len(right_ctx) else np.nan
+                anchors = int(len(left_ctx) > 0) + int(len(right_ctx) > 0)
+                truth_frac = float(np.isfinite(target).mean())
                 for j, (value, y) in enumerate(zip(values, target)):
                     outputs.append({'site': site_name, 'feature': feature, 'seed': seed, 'model': model,
                                     'split': record['split'], 'scenario': record['scenario'],
                                     'scene_id': record['scene_id'], 'gap_steps': record['gap_steps'],
                                     'timestamp': site.frame.timestamp.iloc[record['start']+j],
                                     'truth': y, 'prediction': float(value), 'y_std': site.state['y_std'],
-                                    'anchor_sides': anchors})
+                                    'anchor_sides': anchors, 'left_anchor_steps': left_dist,
+                                    'right_anchor_steps': right_dist, 'truth_fraction_in_gap': truth_frac})
         atomic_frame(pd.DataFrame(outputs), directory/'predictions.parquet')
         mark_complete(directory, [directory/'predictions.parquet'], 'predicted.json',
                       {'elapsed_seconds': time.perf_counter()-started, 'scenes': len(selected)})

@@ -26,7 +26,12 @@ def scene_metrics(predictions):
         complete = bool(good.all())
         row = dict(zip(KEY+['split', 'scene_id'], key))
         row.update(n_truth=int(good.sum()), n_predictions=int(np.isfinite(scored.prediction).sum()),
+                   truth_fraction=float(good.mean()),
                    complete_truth=complete, valid=bool(valid), y_std=float(frame.y_std.iloc[0]))
+        for col in ['anchor_sides', 'left_anchor_steps', 'right_anchor_steps']:
+            if col in frame.columns:
+                val = frame[col].iloc[0]
+                row[col] = float(val) if pd.notna(val) else np.nan
         row.update({k: np.nan for k in ['mae', 'mse', 'bias', 'nmae', 'max_abs_error',
                                         'observed_support_integrated_error', 'complete_integrated_error']})
         if valid:
@@ -101,10 +106,10 @@ def evaluate(predictions, calibration, c, root):
     atomic_frame(metrics, root/'metrics_by_gap.csv')
     # Seed is a repetition, not a new site. Retain it in the detailed table.
     accepted = metrics[(metrics.scenario == 'fixed') & metrics.primary_eligible]
-    summary = accepted.groupby(['site', 'feature', 'seed', 'model'], observed=True)[['mae', 'nmae', 'rmse', 'bias']].mean().reset_index()
+    summary = accepted.groupby(['site', 'feature', 'seed', 'model'], observed=True)[['mae', 'nmae', 'rmse', 'bias', 'r2_pooled']].mean().reset_index()
     atomic_frame(summary, root/'metrics_by_site_seed.csv')
     if not summary.empty:
-        atomic_frame(summary.groupby(['site', 'feature', 'model'], observed=True)[['mae', 'nmae', 'rmse', 'bias']].mean().reset_index(), root/'metrics_by_site.csv')
+        atomic_frame(summary.groupby(['site', 'feature', 'model'], observed=True)[['mae', 'nmae', 'rmse', 'bias', 'r2_pooled']].mean().reset_index(), root/'metrics_by_site.csv')
     intervals = scenes.merge(calibration, on=KEY, how='left', validate='many_to_many')
     interval_rows = []
     errors_by_scene = {(scene, feature, model): (frame.prediction-frame.truth).abs().dropna().to_numpy()
@@ -160,7 +165,11 @@ def paired_statistics(metrics, c, root):
                 ('F1', 'bert_pretrained', ['bert_scratch', 'bert_scratch_long', 'bert_joint'], [None]),
                 ('F2', 'bert_pretrained', ['linear'], [144, 336]),
                 ('F3_secondary', 'bert_pretrained', ['saits', 'xgb_anchor', 'mds'], [None]),
-                ('F4_gpt_secondary', 'gpt_pretrained', ['gpt_scratch'], [None])]:
+                ('F4_gpt_secondary', 'gpt_pretrained', ['gpt_scratch'], [None]),
+                ('F5_zeroshot', 'bert_zeroshot', ['bert_scratch', 'bert_pretrained', 'bert_zeroshot_cal', 'linear', 'xgb', 'xgb_anchor'], [None]),
+                ('F6_scratch', 'bert_scratch', ['linear', 'xgb', 'xgb_anchor', 'saits'], [None]),
+                ('F7_long_gap', 'bert_pretrained', ['bert_scratch', 'linear', 'xgb_anchor'], [672]),
+                ('F8_pretrained_vs_baselines', 'bert_pretrained', ['linear', 'xgb'], [None])]:
             for comparator in comparators:
                 for gap in gaps:
                     base = avg[(avg.feature == feature) & (avg.model == reference)]
@@ -206,7 +215,9 @@ def paired_statistics(metrics, c, root):
     frame = pd.DataFrame(rows)
     if not frame.empty:
         for unit in ['site', 'spatial_cluster']:
-            for family, size in [('F1', 6), ('F2', 4), ('F3_secondary', 6), ('F4_gpt_secondary', 2)]:
+            for family, size in [('F1', 6), ('F2', 4), ('F3_secondary', 6), ('F4_gpt_secondary', 2),
+                                 ('F5_zeroshot', 6), ('F6_scratch', 4), ('F7_long_gap', 3),
+                                 ('F8_pretrained_vs_baselines', 2)]:
                 mask = (frame.family == family) & (frame.inference_unit == unit)
                 frame.loc[mask, 'p_holm'] = holm(frame.loc[mask, 'p_raw'], size)
                 frame.loc[mask, 'planned_family_size'] = size

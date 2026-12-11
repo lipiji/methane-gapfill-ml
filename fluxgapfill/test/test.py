@@ -1,11 +1,13 @@
 import os
 import json
 import pickle
+import numpy as np
 import pandas as pd
 from pathlib import Path
 from collections import defaultdict
 
 from fluxgapfill.models import EnsembleModel
+from fluxgapfill.models.ensemble import site_n_train
 from fluxgapfill.metrics import metric_dict, uncertainty_metric_dict
 from fluxgapfill.predictors import parse_predictors
 from fluxgapfill.models import get_model_class
@@ -40,6 +42,41 @@ def parse_model_dirs(model_dirs, sites, models, predictors,
     return model_dirs
 
 
+CROSSFIT_BLOCK = 336  # rows (about 1 week of half-hours) per calibration block
+
+
+def crossfit_uncertainty_scores(Model, y, model_preds, distribution,
+                                uncertainty_eval_metrics, block=CROSSFIT_BLOCK):
+    """Out-of-sample calibration check on the test set.
+
+    Rows are cut into alternating blocks A/B. The scale factor fitted on A is
+    applied to B and vice versa, so each row's interval uses a scale that never
+    saw that row. Returns *_crossfit metrics (honest coverage/sharpness).
+    """
+    n = len(y)
+    block = min(block, max(1, n // 4))   # keep both folds non-empty on tiny sets
+    fold = (np.arange(n) // block) % 2
+    if n == 0 or len(set(fold)) < 2:
+        return {}
+    base = Model.predict_dist(None, distribution=distribution,
+                              model_preds=model_preds)
+    chosen = [None] * n
+    for held_out in (0, 1):
+        fit_rows = np.where(fold != held_out)[0]
+        scale = Model.uncertainty_scale(
+            y.iloc[fit_rows], [base[i] for i in fit_rows],
+            distribution=distribution
+        )
+        scaled = Model.predict_dist(None, distribution=distribution,
+                                    uncertainty_scale=scale,
+                                    model_preds=model_preds)
+        for i in np.where(fold == held_out)[0]:
+            chosen[i] = scaled[i]
+    return {
+        f"{name}_crossfit": [uncertainty_metric_dict[name](y, chosen)]
+        for name in uncertainty_eval_metrics
+    }
+
 def test(
         data_dir, 
         sites=None,
@@ -51,6 +88,7 @@ def test(
         eval_metrics=list(metric_dict.keys()),
         uncertainty_eval_metrics=list(uncertainty_metric_dict.keys()),
         overwrite_results=False,
+        results_tag=None,
         **kwargs
 ):
     """
@@ -85,6 +123,8 @@ def test(
                                               uncertainty estimates of the
                                               model(s) on the test set.
         overwrite_results (bool): Whether to overwrite existing results.
+        results_tag (str): If set, aggregate results go to results/{split}_{tag}.csv
+                           so existing result tables are never overwritten.
 
     Writes performance metrics to data/{site}/results/{split}
     """
@@ -101,7 +141,7 @@ def test(
             except Exception as e:
                 raise ValueError(f"Model {model} not supported.")
 
-    if (predictors is not None) and (predictors_paths is not None):
+    if (predictors is not None) or (predictors_paths is not None):
         predictor_subsets = parse_predictors(predictors_paths, predictors)
     else:
         predictor_subsets = None # process all predictor_subsets trained
@@ -119,7 +159,8 @@ def test(
     eval_scores_dir = data_dir/"results"
     eval_scores_dir.mkdir(exist_ok=True)
 
-    eval_scores_fn = eval_scores_dir / f"{split}.csv"
+    suffix = f"_{results_tag}" if results_tag else ""
+    eval_scores_fn = eval_scores_dir / f"{split}{suffix}.csv"
     if eval_scores_fn.exists() and not overwrite_results:
         raise ValueError(f"Results path at {eval_scores_fn} already exists. Consider set overwrite_results to True.")
 
@@ -145,11 +186,15 @@ def test(
                 
                 if split == 'test':
                     eval_df = pd.read_csv(site_data_dir/'test.csv')
-                    Model = EnsembleModel(site_model_predictor_dir)
+                    Model = EnsembleModel(site_model_predictor_dir,
+                                          n_members=site_n_train(site_data_dir))
                     y = eval_df['FCH4']
+                    # Predict once; every distribution below reuses it.
+                    model_preds = Model.predict_individual(eval_df)
                     y_hat_dist = Model.predict_dist(
                         eval_df,
-                        distribution=distribution
+                        distribution=distribution,
+                        model_preds=model_preds
                     )
                     y_hat = [dist.mean() for dist in y_hat_dist]
                     y_hat_scale = [dist.scale for dist in y_hat_dist]
@@ -159,7 +204,8 @@ def test(
                     y_hat_dist_scaled = Model.predict_dist(
                         eval_df,
                         distribution=distribution,
-                        uncertainty_scale=uncertainty_scale
+                        uncertainty_scale=uncertainty_scale,
+                        model_preds=model_preds
                     )
                     y_hat_scale_scaled = [dist.scale for dist in y_hat_dist_scaled]
                     pred_df = pd.DataFrame({
@@ -193,10 +239,15 @@ def test(
                         ]
                         for unc_eval_metric in uncertainty_eval_metrics
                     }
+                    crossfit_scores = crossfit_uncertainty_scores(
+                        Model, y, model_preds, distribution,
+                        uncertainty_eval_metrics
+                    )
                     scores = {
                         **scores,
                         **uncertainty_scores,
-                        **scaled_uncertainty_scores
+                        **scaled_uncertainty_scores,
+                        **crossfit_scores
                     }
                     
                     # format output
@@ -218,7 +269,8 @@ def test(
                 else:
                     # Run each model on the corresponding data split
                     site_training_data_dir = site_data_dir / 'training'
-                    n_train = len(list(site_training_data_dir.glob("train*.csv")))
+                    n_train = (site_n_train(site_data_dir) or
+                               len(list(site_training_data_dir.glob("train*.csv"))))
         
                     scores = defaultdict(list)
                     for i in range(n_train):
@@ -240,10 +292,10 @@ def test(
                             site_model_predictor_dir / f"{split}{i+1}_predictions.csv",
                             index=False
                         )
-                        scores = {
-                            eval_metric: [metric_dict[eval_metric](y, y_hat)]
-                            for eval_metric in eval_metrics
-                        }
+                        for eval_metric in eval_metrics:
+                            scores[eval_metric].append(
+                                metric_dict[eval_metric](y, y_hat)
+                            )
                         
                     # format output
                     scores_df = pd.DataFrame(scores)
@@ -274,6 +326,6 @@ def test(
     # eval_scores_df.to_csv(eval_scores_fn, index=False)
 
     # Save args to eval_scores_dir
-    eval_args_fn = eval_scores_dir / f"{split}_args.json"
+    eval_args_fn = eval_scores_dir / f"{split}{suffix}_args.json"
     with open(eval_args_fn, 'w') as f:
         json.dump(args, f)

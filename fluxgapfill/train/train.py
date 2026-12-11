@@ -18,7 +18,7 @@ from fluxgapfill.predictors import (
 def _train_one_fold(i, train_set, valid_set, ModelClass, predictor_subset,
                     inner_cv, n_iter, log_metrics, model_dir,
                     overwrite_existing_models, inner_n_jobs,
-                    sampling_pmf=None):
+                    sampling_pmf=None, seed=None, model_kwargs=None):
     """Train and evaluate a single fold. Called in parallel."""
     model_path = model_dir / f"model{i+1}.pkl"
     already_trained = model_path.exists() and not overwrite_existing_models
@@ -26,13 +26,20 @@ def _train_one_fold(i, train_set, valid_set, ModelClass, predictor_subset,
         with model_path.open("rb") as f:
             model_obj = pkl.load(f)
     else:
+        # model_kwargs only reach the sequence (FluxBERT) models.
+        extra = (dict(model_kwargs or {})
+                 if getattr(ModelClass, 'is_gpu_sequence', False) else {})
         model_obj = ModelClass(predictor_subset=predictor_subset,
                                cv=inner_cv, n_iter=n_iter,
-                               inner_n_jobs=inner_n_jobs)
+                               inner_n_jobs=inner_n_jobs, **extra)
         # Pass sampling_pmf only to sequence models (they alone accept it)
         fit_kwargs = {}
         if sampling_pmf is not None and getattr(ModelClass, 'accepts_sampling_pmf', False):
             fit_kwargs['sampling_pmf'] = sampling_pmf
+        if seed is not None and getattr(ModelClass, 'accepts_seed', False):
+            fit_kwargs['seed'] = seed + i
+        if getattr(ModelClass, 'accepts_valid_set', False):
+            fit_kwargs['valid_set'] = valid_set
         model_obj.fit(train_set, train_set['FCH4'], **fit_kwargs)
         model_obj.save(model_path)
 
@@ -54,6 +61,8 @@ def train(
         log_metrics=["pr2", "nmae"],
         overwrite_existing_models=False,
         n_jobs=-1,
+        seed=1000,
+        model_kwargs=None,
         **kwargs
 ):
     """
@@ -81,12 +90,18 @@ def train(
         log_metrics (list<str>): Validation metrics to log.
         overwrite_existing_models (bool): Whether to overwrite models if they
                                           already exist.
+        seed (int): Base seed; fold i of a seed-aware model uses seed + i.
+        model_kwargs (dict or JSON str): Extra constructor arguments for the
+                                         sequence (FluxBERT) models only, e.g.
+                                         '{"epochs": 3, "d_model": 32}'.
 
     Saves trained models to data/{SiteID}/{model}/{predictor}/
     for each {SiteID}, {model}, and {predictor} subset.
     """
     general_args = ['sites', 'models', 'predictors', 'predictors_paths',
                     'overwrite_existing_models', 'n_jobs']
+    if isinstance(model_kwargs, str):
+        model_kwargs = json.loads(model_kwargs)
     args = locals().copy()
     data_dir = Path(data_dir)
     if isinstance(sites, str):
@@ -231,7 +246,8 @@ def train(
                         i, train_set, valid_set, ModelClass, predictor_subset,
                         inner_cv, n_iter, log_metrics, model_dir,
                         overwrite_existing_models, inner_n_jobs,
-                        sampling_pmf=sampling_pmf
+                        sampling_pmf=sampling_pmf, seed=seed,
+                        model_kwargs=model_kwargs
                     )
                     for i, (train_set, valid_set) in enumerate(zip(train_sets, valid_sets))
                 )

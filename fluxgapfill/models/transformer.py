@@ -138,6 +138,39 @@ def _sample_gap_mask(
     return mask
 
 
+def _sample_gap_mask_fast(
+    n_timesteps: int,
+    sampling_pmf: np.ndarray,
+    mask_frac: float,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Same idea as _sample_gap_mask, O(1) per draw (no np.where per draw).
+
+    Rejection-samples a start position instead of enumerating free slots, and
+    inverts the PMF's CDF directly. Different random stream than the legacy
+    sampler, so it is opt-in (``fast_mask``) to keep old runs reproducible.
+    """
+    mask = np.zeros(n_timesteps, dtype=bool)
+    n_to_mask = max(1, int(round(n_timesteps * mask_frac)))
+    cdf = np.cumsum(sampling_pmf)
+    cdf /= cdf[-1]
+    last = len(sampling_pmf) - 1
+    n_masked = 0
+    for _ in range(n_timesteps * 4):
+        if n_masked >= n_to_mask:
+            break
+        gap_len = min(int(np.searchsorted(cdf, rng.random(), side='right')), last)
+        if gap_len == 0:
+            continue
+        start = int(rng.integers(n_timesteps))
+        end = min(start + gap_len, n_timesteps)
+        if mask[start:end].any():
+            continue
+        mask[start:end] = True
+        n_masked += end - start
+    return mask
+
+
 def _default_pmf(seq_len: int) -> np.ndarray:
     """Geometric fallback gap-length PMF (used if no site PMF supplied)."""
     max_gap = min(96, seq_len * 2)
@@ -232,6 +265,16 @@ class _FluxSeqBase(BaseModel):
 
     causal = False
     center_at_end = False
+
+    # --- optional improvements; class defaults == legacy behaviour so that old
+    # pickles and old runs are unaffected. FluxBERTv2 presets switch them on.
+    fast_mask = False            # O(1)-per-draw gap-mask sampler
+    loss_type = 'mse'            # 'mse' | 'huber'
+    huber_delta = 1.0            # in standardised flux units
+    missing_flags = False        # append 0/1 "driver was missing" channels
+    accepts_seed = False         # train.py passes a per-fold seed
+    accepts_valid_set = False    # train.py passes the fold's valid set
+
     # Default fraction of positions masked during training.  Causal (GPT)
     # models mask more so that more positions contribute a next-value loss
     # (each masked token is predicted from its unmasked past neighbours).
@@ -257,8 +300,25 @@ class _FluxSeqBase(BaseModel):
         weight_decay: float = 0.01,
         patience: int = 15,
         max_windows_per_epoch: int = None,
+        loss: str = None,
+        huber_delta: float = None,
+        missing_flags: bool = None,
+        fast_mask: bool = None,
+        clean_features: bool = None,
     ):
         super().__init__(predictor_subset, cv, n_iter, inner_n_jobs)
+        if loss is not None:
+            if loss not in ('mse', 'huber'):
+                raise ValueError("loss must be 'mse' or 'huber'")
+            self.loss_type = loss
+        if huber_delta is not None:
+            self.huber_delta = float(huber_delta)
+        if missing_flags is not None:
+            self.missing_flags = bool(missing_flags)
+        if fast_mask is not None:
+            self.fast_mask = bool(fast_mask)
+        if clean_features is not None:
+            self.clean_features = bool(clean_features)
 
         if not _TORCH_AVAILABLE:
             raise ImportError(
@@ -305,6 +365,8 @@ class _FluxSeqBase(BaseModel):
         self._seq_steps = None    # (n_tr,) int64
         self._seq_Xmet = None     # (n_tr, F) float32, scaled
         self._seq_fch4n = None    # (n_tr,) float32, normalised
+        self._miss_cols = []      # drivers that get a missing-flag channel
+        self._seed = None
 
     # ------------------------------------------------------------------
     # Feature / sequence preparation
@@ -319,7 +381,13 @@ class _FluxSeqBase(BaseModel):
         steps = _timestamps_to_steps(X['TIMESTAMP_END'])
 
         Xf = self.preprocess(X)
+        use_flags = getattr(self, 'missing_flags', False)
+        if use_flags:
+            isna = Xf.isna()
         if fit:
+            if use_flags:
+                self._miss_cols = [c for c in Xf.columns
+                                   if isna[c].any() and not isna[c].all()]
             Xf = self.impute(Xf)               # fits imputer, sets _dropped_nan_cols
             self.predictors = Xf.columns.tolist()
             Xmet = self.scaler_.fit_transform(Xf.values).astype(np.float32)
@@ -338,6 +406,13 @@ class _FluxSeqBase(BaseModel):
                     Xf[c] = float(self.scaler_.mean_[i])
             Xf = Xf[self.predictors]
             Xmet = self.scaler_.transform(Xf.values).astype(np.float32)
+
+        if use_flags and self._miss_cols:
+            # A driver absent from the query table counts as missing (=1).
+            flags = isna.reindex(columns=self._miss_cols, fill_value=True)
+            Xmet = np.concatenate(
+                [Xmet, flags.values.astype(np.float32)], axis=1
+            )
 
         return steps, Xmet
 
@@ -418,9 +493,15 @@ class _FluxSeqBase(BaseModel):
         """Shared differentiable prediction core for both training workflows."""
         return self.net_(self._assemble_input(static, fch4, provided))
 
-    @staticmethod
-    def masked_loss(prediction, target, mask):
-        """Original masked MSE objective, shared by single/cross-site training."""
+    def masked_loss(self, prediction, target, mask):
+        """Masked objective shared by single/cross-site training.
+
+        Default is the original masked MSE; ``loss='huber'`` is more robust to
+        the heavy-tailed CH4 ebullition spikes.
+        """
+        if self.loss_type == 'huber':
+            return nn.functional.huber_loss(
+                prediction[mask], target[mask], delta=self.huber_delta)
         return nn.functional.mse_loss(prediction[mask], target[mask])
 
     def predict_windows(self, features, fch4, observed, timestamps):
@@ -432,8 +513,24 @@ class _FluxSeqBase(BaseModel):
             static, values, flags = (torch.as_tensor(a, device=device) for a in arrays)
             return self.forward_windows(static, values, flags.bool()).cpu().numpy()
 
-    def fit(self, X, y, sampling_pmf=None, device=None, checkpoint=None):
+    def fit(self, X, y, sampling_pmf=None, device=None, checkpoint=None,
+            seed=None, valid_set=None):
+        """Train on X/y.
+
+        seed      : seeds torch/numpy and the mask/shuffle streams (None keeps
+                    the legacy fixed streams).
+        valid_set : optional DataFrame (with FCH4). When given, early stopping
+                    scores these rows exactly like inference (train rows are the
+                    only anchors, every valid row is hidden) instead of the
+                    internal last-10% single-centre check, and all training
+                    centres are used for fitting.
+        """
         import torch
+
+        self._seed = seed
+        if seed is not None:
+            torch.manual_seed(int(seed))
+            np.random.seed(int(seed) % (2 ** 32))
 
         if sampling_pmf is None:
             sampling_pmf = _default_pmf(self.seq_len)
@@ -467,12 +564,17 @@ class _FluxSeqBase(BaseModel):
 
         # Time-ordered train/val split of the *centres* (windows may overlap the
         # boundary, but every centre's own FCH4 is masked, so there is no leak).
-        n_val = max(self.seq_len, int(n * 0.1))
-        val_centers = np.arange(n - n_val, n)
-        tr_centers = np.arange(0, n - n_val)
-        if len(tr_centers) == 0:      # tiny site fallback
+        use_valid = valid_set is not None and len(valid_set) > 0
+        if use_valid:
             tr_centers = np.arange(n)
-            val_centers = np.arange(n)
+            val_centers = np.arange(min(n, 2))   # unused placeholder
+        else:
+            n_val = max(self.seq_len, int(n * 0.1))
+            val_centers = np.arange(n - n_val, n)
+            tr_centers = np.arange(0, n - n_val)
+            if len(tr_centers) == 0:      # tiny site fallback
+                tr_centers = np.arange(n)
+                val_centers = np.arange(n)
 
         idx_tr = self._window_indices(tr_centers, n)
         idx_val = self._window_indices(val_centers, n)
@@ -482,12 +584,52 @@ class _FluxSeqBase(BaseModel):
 
         self.initialize_network(Xmet.shape[1], device or ('cuda' if torch.cuda.is_available() else 'cpu'))
 
-        self._train_loop(
-            static_tr, fv_tr, ob_tr,
-            static_val, fv_val, ob_val,
-            sampling_pmf,
-            checkpoint=checkpoint,
-        )
+        val_fn = self._make_valid_fn(valid_set) if use_valid else None
+        had_pred_device = '_prediction_device' in self.__dict__
+        if use_valid:
+            self._prediction_device = str(self._device)
+        try:
+            self._train_loop(
+                static_tr, fv_tr, ob_tr,
+                static_val, fv_val, ob_val,
+                sampling_pmf,
+                checkpoint=checkpoint,
+                val_fn=val_fn,
+            )
+        finally:
+            if use_valid and not had_pred_device:
+                self.__dict__.pop('_prediction_device', None)
+        return self
+
+    def _make_valid_fn(self, valid_set):
+        """Validation MSE (normalised units) under inference conditions."""
+        yv = np.asarray(valid_set['FCH4'], dtype=np.float64)
+        ok = np.isfinite(yv)
+        if not ok.any():
+            raise ValueError('valid_set has no observed FCH4')
+
+        def val_fn():
+            pred = np.asarray(self.predict(valid_set), dtype=np.float64)
+            diff = (pred[ok] - yv[ok]) / self._y_std
+            return float(np.mean(diff * diff))
+
+        return val_fn
+
+    def set_anchors(self, X, y):
+        """Replace the stored context with the observed rows of X/y.
+
+        Used at gap-filling time to expose *all* observations (train + valid +
+        test) as anchors without retraining. Scaler/imputer/network unchanged.
+        """
+        y_arr = np.asarray(y, dtype=np.float32)
+        keep = np.isfinite(y_arr)
+        steps, Xmet = self._prepare_features(X, fit=False)
+        steps, Xmet, y_arr = steps[keep], Xmet[keep], y_arr[keep]
+        order = np.argsort(steps, kind='stable')
+        self._seq_steps = steps[order]
+        self._seq_Xmet = Xmet[order]
+        self._seq_fch4n = ((y_arr[order] - self._y_mean) / self._y_std
+                           ).astype(np.float32)
         return self
 
     def _assemble_input(self, static, fv, provided):
@@ -499,7 +641,7 @@ class _FluxSeqBase(BaseModel):
 
     def _train_loop(self, static_tr, fv_tr, ob_tr,
                     static_val, fv_val, ob_val, sampling_pmf,
-                    checkpoint=None, stop_after_epoch=None):
+                    checkpoint=None, stop_after_epoch=None, val_fn=None):
         import torch
 
         dev = self._device
@@ -516,7 +658,10 @@ class _FluxSeqBase(BaseModel):
         )
         plateau_sched = optim.lr_scheduler.ReduceLROnPlateau(opt, patience=5, factor=0.5)
 
-        rng = np.random.default_rng(42)
+        seed = getattr(self, '_seed', None)
+        rng = np.random.default_rng(42 if seed is None else seed)
+        mask_sampler = (_sample_gap_mask_fast if getattr(self, 'fast_mask', False)
+                        else _sample_gap_mask)
         n_tr = len(static_tr)
         best_val = float('inf')
         best_state = None
@@ -550,7 +695,9 @@ class _FluxSeqBase(BaseModel):
             if hasattr(static_tr, 'epoch_indices'):
                 perm = static_tr.epoch_indices(epoch, cap)
             else:
-                perm = np.random.default_rng(epoch).permutation(n_tr)
+                perm = np.random.default_rng(
+                    epoch if seed is None else (int(seed), epoch)
+                ).permutation(n_tr)
                 if cap is not None and cap < n_tr:
                     perm = perm[:cap]
             train_loss, updates = 0., 0
@@ -566,7 +713,7 @@ class _FluxSeqBase(BaseModel):
                 to_mask[:, cpos] = True
                 for b in range(B):
                     pmf = sampling_pmf(int(bidx[b])) if callable(sampling_pmf) else sampling_pmf
-                    to_mask[b] |= _sample_gap_mask(T, pmf, self.mask_ratio, rng)
+                    to_mask[b] |= mask_sampler(T, pmf, self.mask_ratio, rng)
                 to_mask_t = torch.from_numpy(to_mask).to(dev)
 
                 ob_bool = ob_b.bool()
@@ -586,26 +733,30 @@ class _FluxSeqBase(BaseModel):
                 train_loss += float(loss.detach().cpu())
                 updates += 1
 
-            # Validation: mask only the centre (matches inference).
+            # Validation: external valid set (inference conditions) when
+            # supplied, otherwise mask only the centre of held-out windows.
             self.net_.eval()
-            with torch.no_grad():
-                val_sq = 0.0
-                val_cnt = 0
-                for vs in range(0, len(static_val), self.batch_size):
-                    sl = slice(vs, vs + self.batch_size)
-                    sb = torch.from_numpy(static_val[sl]).to(dev)
-                    fb = torch.from_numpy(fv_val[sl]).to(dev)
-                    obb = torch.from_numpy(ob_val[sl]).to(dev).bool()
-                    prov = obb.clone()
-                    prov[:, cpos] = False
-                    pred = self.forward_windows(sb, fb, prov)[:, cpos]
-                    tgt = fb[:, cpos]
-                    m = obb[:, cpos]
-                    if m.any():
-                        diff = pred[m] - tgt[m]
-                        val_sq += (diff * diff).sum().item()
-                        val_cnt += int(m.sum().item())
-            val_loss = val_sq / max(1, val_cnt)
+            if val_fn is not None:
+                val_loss = val_fn()
+            else:
+                with torch.no_grad():
+                    val_sq = 0.0
+                    val_cnt = 0
+                    for vs in range(0, len(static_val), self.batch_size):
+                        sl = slice(vs, vs + self.batch_size)
+                        sb = torch.from_numpy(static_val[sl]).to(dev)
+                        fb = torch.from_numpy(fv_val[sl]).to(dev)
+                        obb = torch.from_numpy(ob_val[sl]).to(dev).bool()
+                        prov = obb.clone()
+                        prov[:, cpos] = False
+                        pred = self.forward_windows(sb, fb, prov)[:, cpos]
+                        tgt = fb[:, cpos]
+                        m = obb[:, cpos]
+                        if m.any():
+                            diff = pred[m] - tgt[m]
+                            val_sq += (diff * diff).sum().item()
+                            val_cnt += int(m.sum().item())
+                val_loss = val_sq / max(1, val_cnt)
 
             if epoch < warmup:
                 warmup_sched.step()
@@ -767,3 +918,59 @@ class FluxGPT(_FluxSeqBase):
     # loss from its past context, which a causal model needs for a strong
     # training signal.
     default_mask_ratio = 0.5
+
+
+# ---------------------------------------------------------------------------
+# FluxBERT v2 and size presets
+# ---------------------------------------------------------------------------
+
+class FluxBERTv2(FluxBERT):
+    """FluxBERT with the cleaned pipeline and optional improvements.
+
+    Differences from the legacy ``FluxBERT`` (``bert``):
+      * clean_features: 'all' no longer contains TIMESTAMP_END/year, and the
+        temporal trend column uses one global origin;
+      * early stopping scores the fold's valid set under inference conditions;
+      * per-fold seed (reproducible, more diverse ensemble members);
+      * missing-driver flag channels; faster gap-mask sampling.
+    Sub-classes below only change the network size / context length.
+    """
+    clean_features = True
+    fast_mask = True
+    missing_flags = True
+    accepts_seed = True
+    accepts_valid_set = True
+    preset = {}
+
+    def __init__(self, predictor_subset, cv=5, n_iter=20, inner_n_jobs=1,
+                 **kwargs):
+        merged = {**self.preset, **kwargs}
+        super().__init__(predictor_subset, cv, n_iter, inner_n_jobs, **merged)
+
+
+class FluxBERTv2_S(FluxBERTv2):
+    preset = dict(d_model=64, nhead=4, num_layers=2, dim_feedforward=128)
+
+
+class FluxBERTv2_M(FluxBERTv2):
+    """Same size as the legacy default (96 / 4 heads / 3 layers)."""
+    preset = {}
+
+
+class FluxBERTv2_L(FluxBERTv2):
+    preset = dict(d_model=192, nhead=8, num_layers=6, dim_feedforward=384,
+                  lr=3e-4)
+
+
+class FluxBERTv2_XL(FluxBERTv2):
+    preset = dict(d_model=384, nhead=8, num_layers=8, dim_feedforward=768,
+                  lr=2e-4)
+
+
+class FluxBERTv2_M_ctx128(FluxBERTv2):
+    """Default size, twice the context window."""
+    preset = dict(seq_len=128)
+
+
+class FluxBERTv2_M_ctx256(FluxBERTv2):
+    preset = dict(seq_len=256)

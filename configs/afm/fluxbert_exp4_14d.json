@@ -1,0 +1,18 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_exp4_14d_baseline_v1",
+  "models": ["linear", "xgb", "xgb_anchor", "bert_scratch", "bert_zeroshot", "bert_pretrained"],
+  "scenes": {
+    "window": 1440,
+    "gaps": [1, 12, 48, 144, 336, 672],
+    "max_gaps": 32,
+    "truth_fraction": 0.25,
+    "min_summary_gaps": 5,
+    "realistic_fractions": []
+  },
+  "training": {
+    "batch_size": 4,
+    "accumulate": 4,
+    "amp": true
+  }
+}

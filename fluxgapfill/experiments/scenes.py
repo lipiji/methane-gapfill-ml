@@ -113,7 +113,7 @@ def _record(site, seed, split, scenario, start, gap, window_start, window, n):
             'n_truth': n, 'joint_intervals': []}
 
 
-def build_input(site, record):
+def build_input(site, record, y_norm=None):
     a, b = record['window_start'], record['window_stop']
     y = site.y[a:b].copy()
     query = np.zeros(b-a, bool)
@@ -123,11 +123,11 @@ def build_input(site, record):
             y[max(0, start-a):min(b-a, stop-a)] = np.nan
     y[query] = np.nan
     observed = np.isfinite(y)
-    mu, sd = site.state['y_mean'], site.state['y_std']
+    mu, sd = (site.state['y_mean'], site.state['y_std']) if y_norm is None else y_norm
     visible = np.where(observed, (y-mu)/sd, 0.).astype(np.float32)
     drivers = site.frame[['SW_IN_F', 'VPD_F', 'TA_F']].iloc[a:b].to_numpy(float)
     return SceneInput(site.x[a:b].copy(), visible, observed, query,
-                      site.frame.timestamp.iloc[a:b].to_numpy(), drivers, mu, sd)
+                      site.frame.timestamp.iloc[a:b].to_numpy(), drivers, float(mu), float(sd))
 
 
 def truth(site, record):

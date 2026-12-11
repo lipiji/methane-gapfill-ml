@@ -1,4 +1,5 @@
 results/
+logs/
 data/afm_runs/
 data/FLUXNET_CH4/
 configs/afm/*.local.json

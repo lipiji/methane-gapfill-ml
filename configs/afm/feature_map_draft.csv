@@ -1,0 +1,136 @@
+site,channel,column,multiplier,offset,verified,unit,depth,notes
+US-Uaf,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+US-Uaf,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.52; REVIEW depth/sign/units before setting verified=true
+US-Uaf,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+US-Los,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.82; REVIEW depth/sign/units before setting verified=true
+US-Los,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.91; REVIEW depth/sign/units before setting verified=true
+US-Los,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+SE-Deg,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+SE-Deg,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+SE-Deg,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=target; non_null=0.99; REVIEW depth/sign/units before setting verified=true
+FI-Sii,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.80; REVIEW depth/sign/units before setting verified=true
+FI-Sii,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.80; REVIEW depth/sign/units before setting verified=true
+FI-Sii,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=target; non_null=0.26; REVIEW depth/sign/units before setting verified=true
+US-Twt,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.78; REVIEW depth/sign/units before setting verified=true
+US-Twt,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.91; REVIEW depth/sign/units before setting verified=true
+US-Twt,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+FI-Si2,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.46; REVIEW depth/sign/units before setting verified=true
+FI-Si2,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.70; REVIEW depth/sign/units before setting verified=true
+FI-Si2,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+CA-SCB,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.76; REVIEW depth/sign/units before setting verified=true
+CA-SCB,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.84; REVIEW depth/sign/units before setting verified=true
+CA-SCB,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+NZ-Kop,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+NZ-Kop,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+NZ-Kop,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+FI-Lom,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+FI-Lom,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.51; REVIEW depth/sign/units before setting verified=true
+FI-Lom,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+JP-Mse,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.99; REVIEW depth/sign/units before setting verified=true
+JP-Mse,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.40; REVIEW depth/sign/units before setting verified=true
+JP-Mse,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=target; non_null=0.94; REVIEW depth/sign/units before setting verified=true
+JP-BBY,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.99; REVIEW depth/sign/units before setting verified=true
+JP-BBY,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+JP-BBY,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=target; non_null=0.87; REVIEW depth/sign/units before setting verified=true
+BR-Npw,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.83; REVIEW depth/sign/units before setting verified=true
+BR-Npw,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.60; REVIEW depth/sign/units before setting verified=true
+BR-Npw,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+US-Tw4,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.64; REVIEW depth/sign/units before setting verified=true
+US-Tw4,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.83; REVIEW depth/sign/units before setting verified=true
+US-Tw4,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+US-WPT,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.88; REVIEW depth/sign/units before setting verified=true
+US-WPT,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.71; REVIEW depth/sign/units before setting verified=true
+US-WPT,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+US-Myb,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.50; REVIEW depth/sign/units before setting verified=true
+US-Myb,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.91; REVIEW depth/sign/units before setting verified=true
+US-Myb,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+US-Tw1,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.91; REVIEW depth/sign/units before setting verified=true
+US-Tw1,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.81; REVIEW depth/sign/units before setting verified=true
+US-Tw1,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+US-OWC,soil_temperature,TS_1,1,0,false,degC,,role=target; non_null=0.28; REVIEW depth/sign/units before setting verified=true
+US-OWC,water_table_depth,WTD_F,1,0,false,m,,role=target; non_null=0.52; REVIEW depth/sign/units before setting verified=true
+US-OWC,soil_water_content,,1,0,false,,,role=target; unavailable in raw file
+BW-Gum,soil_temperature,,1,0,false,,,role=source; unavailable in raw file
+BW-Gum,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+BW-Gum,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+BW-Nxr,soil_temperature,,1,0,false,,,role=source; unavailable in raw file
+BW-Nxr,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+BW-Nxr,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+DE-Hte,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.42; REVIEW depth/sign/units before setting verified=true
+DE-Hte,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+DE-Hte,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+DE-SfN,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.53; REVIEW depth/sign/units before setting verified=true
+DE-SfN,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=0.16; REVIEW depth/sign/units before setting verified=true
+DE-SfN,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+DE-Zrk,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.90; REVIEW depth/sign/units before setting verified=true
+DE-Zrk,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=0.50; REVIEW depth/sign/units before setting verified=true
+DE-Zrk,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+FR-LGt,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+FR-LGt,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+FR-LGt,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+HK-MPM,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.52; REVIEW depth/sign/units before setting verified=true
+HK-MPM,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+HK-MPM,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+ID-Pag,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+ID-Pag,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+ID-Pag,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+MY-MLM,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.75; REVIEW depth/sign/units before setting verified=true
+MY-MLM,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=0.79; REVIEW depth/sign/units before setting verified=true
+MY-MLM,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.75; REVIEW depth/sign/units before setting verified=true
+RU-Ch2,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+RU-Ch2,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+RU-Ch2,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+RU-Cok,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.41; REVIEW depth/sign/units before setting verified=true
+RU-Cok,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+RU-Cok,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-A03,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.92; REVIEW depth/sign/units before setting verified=true
+US-A03,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-A03,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.94; REVIEW depth/sign/units before setting verified=true
+US-A10,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.92; REVIEW depth/sign/units before setting verified=true
+US-A10,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-A10,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.79; REVIEW depth/sign/units before setting verified=true
+US-Atq,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.74; REVIEW depth/sign/units before setting verified=true
+US-Atq,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-Atq,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.72; REVIEW depth/sign/units before setting verified=true
+US-Beo,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.59; REVIEW depth/sign/units before setting verified=true
+US-Beo,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-Beo,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-Bes,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.98; REVIEW depth/sign/units before setting verified=true
+US-Bes,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-Bes,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.98; REVIEW depth/sign/units before setting verified=true
+US-DPW,soil_temperature,,1,0,false,,,role=source; unavailable in raw file
+US-DPW,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-DPW,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-EDN,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.27; REVIEW depth/sign/units before setting verified=true
+US-EDN,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=0.67; REVIEW depth/sign/units before setting verified=true
+US-EDN,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-ICs,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.96; REVIEW depth/sign/units before setting verified=true
+US-ICs,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-ICs,soil_water_content,SWC_1,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.37; REVIEW depth/sign/units before setting verified=true
+US-Ivo,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.85; REVIEW depth/sign/units before setting verified=true
+US-Ivo,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-Ivo,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-LA1,soil_temperature,TS_F,1,0,false,degC,,role=source; non_null=0.60; REVIEW depth/sign/units before setting verified=true
+US-LA1,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-LA1,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-LA2,soil_temperature,TS_F,1,0,false,degC,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+US-LA2,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-LA2,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-MRM,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.79; REVIEW depth/sign/units before setting verified=true
+US-MRM,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-MRM,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-NC4,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.68; REVIEW depth/sign/units before setting verified=true
+US-NC4,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-NC4,soil_water_content,SWC_F,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.96; REVIEW depth/sign/units before setting verified=true
+US-NGB,soil_temperature,,1,0,false,,,role=source; unavailable in raw file
+US-NGB,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-NGB,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-NGC,soil_temperature,,1,0,false,,,role=source; unavailable in raw file
+US-NGC,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-NGC,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-ORv,soil_temperature,TS_1,1,0,false,degC,,role=source; non_null=0.85; REVIEW depth/sign/units before setting verified=true
+US-ORv,water_table_depth,,1,0,false,,,role=source; unavailable in raw file
+US-ORv,soil_water_content,,1,0,false,,,role=source; unavailable in raw file
+US-StJ,soil_temperature,TS_2,1,0,false,degC,,role=source; non_null=1.00; REVIEW depth/sign/units before setting verified=true
+US-StJ,water_table_depth,WTD_F,1,0,false,m,,role=source; non_null=0.64; REVIEW depth/sign/units before setting verified=true
+US-StJ,soil_water_content,SWC_2,1,0,false,percent_or_m3_m-3,,role=source; non_null=0.68; REVIEW depth/sign/units before setting verified=true

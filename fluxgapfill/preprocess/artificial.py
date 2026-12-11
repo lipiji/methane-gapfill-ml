@@ -62,7 +62,9 @@ def compile_empirical_gap_dist(gap_lengths,
     gap_pmf = gap_hist / np.sum(gap_hist)
 
     # smooth tail starting from specified tail probability threshold
-    smooth_start = np.where(np.cumsum(gap_pmf) > smooth_tail_start)[0][1]
+    tail_idx = np.where(np.cumsum(gap_pmf) > smooth_tail_start)[0]
+    # very few distinct gap lengths -> only one index may cross the threshold
+    smooth_start = tail_idx[1] if len(tail_idx) > 1 else tail_idx[0]
 
     # kernel density estimator
     kd = KernelDensity(bandwidth=5.0, kernel="epanechnikov")

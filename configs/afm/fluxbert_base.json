@@ -1,0 +1,49 @@
+{
+  "run_id": "fluxbert_base",
+  "publication": true,
+  "data": {
+    "archive_root": "data/FLUXNET_CH4",
+    "metadata_path": null,
+    "source_classes": ["Bog", "Fen", "Marsh", "Swamp", "Wet tundra", "Salt marsh", "Mangrove", "MANGROVE"],
+    "source_distance_km": 50.0
+  },
+  "features": ["baseline"],
+  "seeds": [101, 202, 303],
+  "models": ["linear", "xgb", "xgb_anchor", "bert_scratch", "bert_zeroshot", "bert_zeroshot_cal", "bert_pretrained"],
+  "scenes": {
+    "window": 384,
+    "gaps": [1, 12, 48, 144, 336],
+    "max_gaps": 32,
+    "truth_fraction": 0.25,
+    "min_summary_gaps": 5,
+    "realistic_fractions": []
+  },
+  "network": {
+    "d_model": 96,
+    "heads": 4,
+    "layers": 3,
+    "feedforward": 192,
+    "dropout": 0.1,
+    "time_frequencies": 6
+  },
+  "training": {
+    "source_steps": 8000,
+    "target_steps": 4000,
+    "long_steps": 12000,
+    "joint_steps": 12000,
+    "batch_size": 4,
+    "accumulate": 4,
+    "lr": 0.0005,
+    "weight_decay": 0.01,
+    "validate_every": 100,
+    "checkpoint_every": 200,
+    "fit_fraction": 1.0,
+    "fit_sampling": "stratified_observed_days",
+    "lr_schedule": "warmup_cosine",
+    "warmup_steps": 200,
+    "min_lr_ratio": 0.05,
+    "patience_validations": 10,
+    "min_steps": 1000,
+    "amp": true
+  }
+}

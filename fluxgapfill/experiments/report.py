@@ -116,7 +116,7 @@ def report(c):
             ax.tick_params(axis='x', rotation=30)
             ax.set(ylabel='Integrated error (g CH4 m$^{-2}$)', title='Complete-truth gaps only (descriptive)'+suffix)
             save(fig, f'F05_complete_gap_integrals_{feature}')
-    curves = []
+    curves, audit_rows = [], []
     for folder in ['sources', 'tasks']:
         # Only task IDs in this manifest were created here; curves do not load model artifacts.
         for path in sorted((root/folder).glob('*/learning_curve.csv')):
@@ -124,6 +124,25 @@ def report(c):
             frame['task'] = path.parent.name
             frame['role'] = folder
             curves.append(frame)
+            val = frame.dropna(subset=['selection_loss'])
+            if not val.empty:
+                best_row = val.loc[val['selection_loss'].idxmin()]
+                last_row = val.iloc[-1]
+                summary_path = path.parent/'training_summary.json'
+                summary_obj = read_json(summary_path) if summary_path.exists() else {}
+                audit_rows.append({
+                    'task': path.parent.name, 'role': folder,
+                    'final_step': int(frame['step'].iloc[-1]),
+                    'max_steps': summary_obj.get('max_steps'),
+                    'best_step': int(best_row['step']),
+                    'last_validation_step': int(last_row['step']),
+                    'best_selection_nmae': float(best_row['selection_loss']),
+                    'last_selection_nmae': float(last_row['selection_loss']),
+                    'best_at_last_eval': bool(int(best_row['step']) == int(last_row['step'])),
+                    'stopped_early': bool(summary_obj.get('stopped_early', False)),
+                })
+    if audit_rows:
+        atomic_frame(pd.DataFrame(audit_rows), root/'convergence_audit.csv')
     if curves:
         frame = pd.concat(curves, ignore_index=True)
         atomic_frame(frame, root/'learning_curves.csv')
@@ -139,17 +158,21 @@ def report(c):
               'models': c['models'], 'publication': c['publication'], 'figures': generated,
               'source_sites': sum(v == 'source' for v in read_json(root/'site_roles.json').values()),
               'primary_eligible_test_cells': int(metrics.primary_eligible.sum()),
-              'test_cells': len(metrics)}
+              'test_cells': len(metrics),
+              'transformer_curves': len(audit_rows),
+              'curves_best_at_last_eval': sum(r['best_at_last_eval'] for r in audit_rows),
+              'curves_stopped_early': sum(r['stopped_early'] for r in audit_rows)}
     atomic_json(root/'report_summary.json', counts)
     notes = [f"Run: {c['run_id']}", f"Publication flag: {c['publication']}",
              f"Models: {', '.join(c['models'])}", f"Sources after audit: {counts['source_sites']}",
              f"Primary-eligible cells: {counts['primary_eligible_test_cells']}/{counts['test_cells']}",
+             f"Convergence audit: {counts['curves_best_at_last_eval']}/{counts['transformer_curves']} curves hit best validation at last eval ({counts['curves_stopped_early']} stopped early).",
              'Sequence models reuse fluxgapfill.models.transformer.FluxBERT / FluxGPT and _SeqEncoderModule.',
              'Negative paired delta favors the reference pretrained model named in each contrast. Seeds are averaged within site.',
              'Fixed-gap conditions are independent scenarios; realistic masks hide all sampled gaps jointly.',
              'Missing predictions and insufficient gap counts are excluded explicitly, not filled with favorable scores.',
              'Site inference and 50-km connected-component cluster sensitivity are reported separately. Inspect missing coordinates and cluster definitions.',
-             'Holm families retain planned sizes F1=6, F2=4, F3=6, F4_gpt_secondary=2 even if comparisons are absent.',
+             'Holm families retain planned sizes (F1=6, F2=4, F3=6, F4=2, F5_zeroshot=6, F6_scratch=4, F7_long_gap=3, F8=2) even if some comparators are absent.',
              'FluxGPT uses the original causal attention; no recursive feedback of predictions is added.',
              'Intervals use calibration gaps only. Temporal dependence and distribution shift remain limitations.',
              'MDS, if included, is REddyProc under the visible-window restriction, not full-record operational MDS.',

@@ -8,6 +8,7 @@ from collections import defaultdict
 from dateutil.relativedelta import relativedelta
 
 from fluxgapfill.models import EnsembleModel
+from fluxgapfill.models.ensemble import site_n_train
 from fluxgapfill.test import parse_model_dirs
 from fluxgapfill.predictors import parse_predictors
 from fluxgapfill.metrics import get_pred_interval
@@ -21,6 +22,7 @@ def gapfill(
         predictors_paths=None,
         distribution="laplace",
         budget_date_ranges_path=None,
+        full_anchors=False,
         **kwargs
 ):
     """
@@ -48,6 +50,10 @@ def gapfill(
                                        ranges. See
                                            gapfill/budget_date_ranges.json
                                        for an example.
+        full_anchors (bool): For anchor-based models (FluxBERT), use every
+                             observed FCH4 value in raw.csv as context
+                             instead of only that fold's training rows.
+                             No retraining; recommended for final products.
 
     Writes gapfilled data to
         data/{SiteID}/gapfilled/{model}_{predictors}_{distribution}.csv
@@ -71,7 +77,7 @@ def gapfill(
                 raise ValueError(f"Model {model} not supported.")
     
     
-    if (predictors is not None) and (predictors_paths is not None): 
+    if (predictors is not None) or (predictors_paths is not None):
         predictor_subsets = parse_predictors(predictors_paths, predictors)   # list?
     else:
         predictor_subsets = None
@@ -107,7 +113,8 @@ def gapfill(
                                                       model, 
                                                       predictor_subset, 
                                                       distribution, 
-                                                      site_dir)
+                                                      site_dir,
+                                                      full_anchors=full_anchors)
                 out_fn = site_gap_dir / f"{model}_{predictor_subset}_{distribution}.csv"
                 print(f" - Writing gapfilled data to {out_fn}\n")
                 gap_df.to_csv(out_fn, index=False)
@@ -131,10 +138,19 @@ def gapfill(
                 budget_df.to_csv(out_fn, index=False)
 
 
-def gapfill_site_model_predictor(site, model, predictor, distribution, site_dir):
+def gapfill_site_model_predictor(site, model, predictor, distribution, site_dir,
+                                 full_anchors=False):
         
     model_dir = site_dir/"models"/model/predictor
-    Model = EnsembleModel(model_dir)
+    Model = EnsembleModel(model_dir, n_members=site_n_train(site_dir))
+    if full_anchors:
+        raw_all = pd.read_csv(site_dir / 'raw.csv', na_values=-9999)
+        if 'year' not in raw_all.columns:
+            raw_all['year'] = pd.to_datetime(
+                raw_all['TIMESTAMP_END'], format='%Y%m%d%H%M'
+            ).dt.year
+        observed = raw_all[raw_all['FCH4'].notna()]
+        Model.set_anchors(observed, observed['FCH4'])
     
     gap_df = pd.read_csv(site_dir / 'gap.csv')
     scale_fn = model_dir / "scale.json"
@@ -196,6 +212,9 @@ def gapfill_site_model_predictor(site, model, predictor, distribution, site_dir)
     fch4_columns = [f'FCH4_F{i+1}' for i in range(num_models)]
     observed_rows = gap_df['FCH4_F'].isna()
     for fch4_column in ['FCH4_F'] + fch4_columns:
+        # Predictions are float32; observed FCH4 is float64. Upcast the target
+        # column first so assigning observed values doesn't raise in pandas.
+        gap_df[fch4_column] = gap_df[fch4_column].astype('float64')
         gap_df.loc[observed_rows, fch4_column] = (
             gap_df.loc[observed_rows, 'FCH4']
         )

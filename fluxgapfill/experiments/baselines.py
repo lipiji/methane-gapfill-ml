@@ -147,6 +147,8 @@ class SaitsPredictor:
 
     def predict(self, inputs):
         output = self.model.impute({'X': np.stack([saits_input(i) for i in inputs])})
+        if isinstance(output, dict):
+            output = output['imputation']
         return [o[i.query, -1]*i.y_std+i.y_mean for o, i in zip(output, inputs)]
 
 

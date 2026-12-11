@@ -9,14 +9,20 @@ TARGETS = ['US-Uaf', 'US-Los', 'SE-Deg', 'FI-Sii', 'US-Twt', 'FI-Si2',
            'CA-SCB', 'NZ-Kop', 'FI-Lom', 'JP-Mse', 'JP-BBY', 'BR-Npw',
            'US-Tw4', 'US-WPT', 'US-Myb', 'US-Tw1', 'US-OWC']
 MET = ['TA_F', 'SW_IN_F', 'VPD_F', 'WS_F', 'PA_F']
+BASELINE_MET = ['TA_F', 'SW_IN_F', 'WS_F', 'PA_F']
+FEATURE_GROUPS = {'met_time_v2', 'soil_hydro_v2', 'baseline', 'baseline_soil_hydro'}
+SOIL_FEATURE_GROUPS = {'soil_hydro_v2', 'baseline_soil_hydro'}
+UNMANAGED_WETLAND_CLASSES = ['Bog', 'Fen', 'Marsh', 'Swamp',
+                             'Wet tundra', 'Salt marsh', 'Mangrove', 'MANGROVE']
 MODELS = ['linear', 'xgb', 'xgb_anchor', 'rf', 'saits', 'mds',
           'bert_scratch', 'bert_pretrained', 'bert_scratch_long', 'bert_joint',
+          'bert_zeroshot', 'bert_zeroshot_cal',
           'gpt_scratch', 'gpt_pretrained',
           'causal_scratch', 'causal_pretrained']
 DEFAULTS = {
     'run_id': 'afm_main', 'publication': True,
     'data': {'target_root': 'data', 'archive_root': None, 'metadata_path': None,
-             'output_root': 'data/afm_runs', 'feature_map': None,
+             'output_root': 'data/afm_runs', 'feature_map': None, 'source_run_id': None,
              'target_sites': TARGETS, 'excluded_source_sites': TARGETS,
              'source_sites': [], 'source_limit': None, 'source_distance_km': 50.,
              'source_classes': ['Bog', 'Fen', 'Marsh', 'Swamp', 'Rice',
@@ -37,6 +43,9 @@ DEFAULTS = {
                  'batch_size': 4, 'accumulate': 4, 'lr': .0005,
                  'weight_decay': .01, 'validate_every': 100,
                  'checkpoint_every': 100, 'fit_fraction': 1.,
+                 'fit_sampling': 'uniform_days',
+                 'lr_schedule': 'constant', 'warmup_steps': 0, 'min_lr_ratio': .05,
+                 'patience_validations': None, 'min_steps': 0, 'amp': False,
                  'train_windows': 1500, 'xgb_trials': 12,
                  'saits_epochs': 20, 'saits_patience': 4, 'validation_gaps': 8},
     'evaluation': {'coverages': [.5, .8, .9, .95], 'bootstrap': 5000,
@@ -110,10 +119,12 @@ def validate(c):
             raise ValueError(f'{key} must be nonempty and unique')
     if set(c['models']) - set(MODELS):
         raise ValueError(f'Unsupported models: {set(c["models"]) - set(MODELS)}')
-    if set(c['features']) - {'met_time_v2', 'soil_hydro_v2'}:
+    if set(c['features']) - FEATURE_GROUPS:
         raise ValueError('Unknown feature group')
-    if 'soil_hydro_v2' in c['features'] and not c['data']['feature_map']:
-        raise ValueError('soil_hydro_v2 requires a reviewed data.feature_map CSV')
+    if any(f in SOIL_FEATURE_GROUPS for f in c['features']) and not c['data']['feature_map']:
+        raise ValueError('Soil/hydrology feature group requires a reviewed data.feature_map CSV')
+    if c['data']['source_run_id'] is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', c['data']['source_run_id']):
+        raise ValueError('data.source_run_id must be a simple run ID, not a path')
     s = c['scenes']
     if s['window'] < 4 or not s['gaps'] or any(not isinstance(x, int) or x < 1 or x >= s['window'] for x in s['gaps']):
         raise ValueError('Every positive integer gap must be smaller than the window')
@@ -144,6 +155,21 @@ def validate(c):
         raise ValueError('Matched-compute control requires long_steps = source_steps + target_steps')
     if not 0 < c['training']['fit_fraction'] <= 1:
         raise ValueError('fit_fraction must lie in (0,1]')
+    if c['training']['fit_sampling'] not in {'uniform_days', 'stratified_observed_days'}:
+        raise ValueError('training.fit_sampling must be uniform_days or stratified_observed_days')
+    if c['training']['lr_schedule'] not in {'constant', 'warmup_cosine'}:
+        raise ValueError('training.lr_schedule must be constant or warmup_cosine')
+    if not isinstance(c['training']['warmup_steps'], int) or c['training']['warmup_steps'] < 0:
+        raise ValueError('training.warmup_steps must be a non-negative integer')
+    if not 0 < c['training']['min_lr_ratio'] <= 1:
+        raise ValueError('training.min_lr_ratio must lie in (0,1]')
+    if c['training']['patience_validations'] is not None and (
+            not isinstance(c['training']['patience_validations'], int) or c['training']['patience_validations'] < 1):
+        raise ValueError('training.patience_validations must be a positive integer or None')
+    if not isinstance(c['training']['min_steps'], int) or c['training']['min_steps'] < 0:
+        raise ValueError('training.min_steps must be a non-negative integer')
+    if not isinstance(c['training']['amp'], bool):
+        raise ValueError('training.amp must be a boolean')
     if not 0 < c['training']['joint_source_probability'] < 1:
         raise ValueError('joint_source_probability must lie in (0,1)')
     if c['publication'] and (c['data']['max_rows'] or c['data']['source_limit']):
@@ -159,7 +185,8 @@ def validate(c):
 
 
 def needs_source(c):
-    return any(m.endswith('pretrained') or m == 'bert_joint' for m in c['models'])
+    return any(m.endswith('pretrained') or m in {'bert_joint', 'bert_zeroshot', 'bert_zeroshot_cal'}
+               for m in c['models'])
 
 
 def is_causal_model(name):
