@@ -1,0 +1,17 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_extra_ml_baselines_v1",
+  "features": ["baseline"],
+  "models": [
+    "rf",
+    "rf_anchor",
+    "mlp",
+    "xgb_anchor_zeroshot_cal",
+    "xgb_anchor_pooled",
+    "rf_anchor_pooled"
+  ],
+  "execution": {
+    "device": "cpu",
+    "threads": 8
+  }
+}

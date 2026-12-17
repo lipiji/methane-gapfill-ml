@@ -9,16 +9,23 @@ import pandas as pd
 import torch
 from torch import nn
 
-from fluxgapfill.models.transformer import FluxBERT, FluxGPT
+from fluxgapfill.models.transformer import FluxBERT, FluxBiLSTM, FluxGPT
 
 from .io import atomic_frame, atomic_json, file_hash, seed_for
 from .scenes import TrainingSampler, build_input, truth
 
 
-def create_model(n_features, c, causal=False):
+def create_model(n_features, c, causal=False, backbone=None):
     """Instantiate the original model class; no AFM-specific neural network."""
     cfg = c['network']
-    cls = FluxGPT if causal else FluxBERT
+    if backbone is None:
+        backbone = 'causal' if causal else 'bidirectional'
+    if backbone == 'bilstm':
+        cls = FluxBiLSTM
+    elif backbone == 'causal':
+        cls = FluxGPT
+    else:
+        cls = FluxBERT
     model = cls(predictor_subset=[], seq_len=c['scenes']['window'],
                 d_model=cfg['d_model'], nhead=cfg['heads'], num_layers=cfg['layers'],
                 dim_feedforward=cfg['feedforward'], dropout=cfg['dropout'],
@@ -176,11 +183,14 @@ def compute_source_y_stats(sources):
 
 
 def train_encoder(sites, records, c, seed, directory, steps, causal=False,
-                  initialize=None, joint_sources=None, stop_after=None):
+                  initialize=None, joint_sources=None, stop_after=None, backbone=None):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     device = resolve_device(c)
-    init_seed = seed_for(seed, 'encoder_init', causal)
+    if backbone is None:
+        backbone = 'causal' if causal else 'bidirectional'
+    causal = (backbone == 'causal')
+    init_seed = seed_for(seed, 'encoder_init', 'bilstm' if backbone == 'bilstm' else causal)
     torch.manual_seed(init_seed)
     if device.type == 'cuda':
         torch.cuda.manual_seed_all(init_seed)
@@ -190,7 +200,7 @@ def train_encoder(sites, records, c, seed, directory, steps, causal=False,
     if device.type == 'cuda':
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
-    flux_model = create_model(sites[0].x.shape[1], c, causal)
+    flux_model = create_model(sites[0].x.shape[1], c, causal=causal, backbone=backbone)
     model = flux_model.net_
     spec = model_spec(flux_model)
     cfg = c['training']
@@ -358,7 +368,7 @@ class EncoderPredictor:
         return [o[i.query]*i.y_std+i.y_mean for o, i in zip(outputs, inputs)]
 
 
-def load_encoder(path, site, c, causal=False):
-    model = create_model(site.x.shape[1], c, causal)
+def load_encoder(path, site, c, causal=False, backbone=None):
+    model = create_model(site.x.shape[1], c, causal=causal, backbone=backbone)
     restore_model(model, load_torch(path))
     return EncoderPredictor(model)

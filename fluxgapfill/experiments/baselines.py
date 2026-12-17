@@ -50,18 +50,34 @@ class TreePredictor:
         return result
 
 
+def sample_anchor_dataset(sites, n_windows, c, seed_value):
+    sampler = TrainingSampler(sites, c, seed_value)
+    xx, yy = [], []
+    for _ in range(n_windows):
+        inp, y, mask = sampler.sample()
+        xx.append(np.column_stack([inp.x, anchor_features(inp)])[mask].astype(np.float32))
+        yy.append(y[mask].astype(np.float32))
+    return np.concatenate(xx), np.concatenate(yy)
+
+
+def _eval_selection_nmae(predictor, rows, inputs):
+    errors = []
+    for (s, r), pred in zip(rows, predictor.predict(inputs)):
+        target = truth(s, r)
+        good = np.isfinite(target)
+        errors.append({'site': s.site, 'gap': r['gap_steps'],
+                       'nmae': float(np.mean(np.abs(pred[good]-target[good]))/s.state['y_std'])})
+    frame = pd.DataFrame(errors)
+    return float(frame.groupby(['site', 'gap']).nmae.mean().groupby('site').mean().mean())
+
+
 def train_tree(kind, site, records, c, seed, directory):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    anchored = kind == 'xgb_anchor'
+    anchored = kind in ('xgb_anchor', 'rf_anchor')
     if anchored:
-        sampler = TrainingSampler([site], c, seed_for(seed, site.site, 'tree_sampler'))
-        xx, yy = [], []
-        for _ in range(c['training']['train_windows']):
-            inp, y, mask = sampler.sample()
-            xx.append(np.column_stack([inp.x, anchor_features(inp)])[mask])
-            yy.append(y[mask])
-        x, y = np.concatenate(xx), np.concatenate(yy)
+        x, y = sample_anchor_dataset([site], c['training']['train_windows'], c,
+                                     seed_for(seed, site.site, 'tree_sampler'))
     else:
         a, b = site.bounds['fit']
         good = np.isfinite(site.y[a:b])
@@ -72,7 +88,7 @@ def train_tree(kind, site, records, c, seed, directory):
     rng = np.random.default_rng(seed_for(seed, 'tree_search'))
     trials, best, winner = [], float('inf'), None
     for trial in range(c['training']['xgb_trials']):
-        if kind == 'rf':
+        if kind in ('rf', 'rf_anchor'):
             from sklearn.ensemble import RandomForestRegressor
             params = {'n_estimators': 200, 'min_samples_leaf': int(rng.choice([2, 5, 10, 20])),
                       'max_features': float(rng.choice([.5, .75, 1.]))}
@@ -86,12 +102,7 @@ def train_tree(kind, site, records, c, seed, directory):
                                  n_jobs=c['execution']['threads'], random_state=seed)
         model.fit(x, y)
         predictor = TreePredictor(model, anchored)
-        errors = []
-        for (_, r), pred in zip(rows, predictor.predict(inputs)):
-            target = truth(site, r)
-            good = np.isfinite(target)
-            errors.append({'gap': r['gap_steps'], 'nmae': float(np.mean(np.abs(pred[good]-target[good]))/site.state['y_std'])})
-        score = float(pd.DataFrame(errors).groupby('gap').nmae.mean().mean())
+        score = _eval_selection_nmae(predictor, rows, inputs)
         trials.append({'trial': trial, 'selection_nmae': score, **params})
         if score < best:
             best, winner = score, predictor
@@ -99,8 +110,149 @@ def train_tree(kind, site, records, c, seed, directory):
     joblib.dump(winner, tmp)
     os.replace(tmp, directory/'model.joblib')
     atomic_frame(pd.DataFrame(trials), directory/'search.csv')
-    atomic_json(directory/'training_summary.json', {'fit_samples': len(y), 'trials': len(trials),
-                                                   'best_selection_nmae': best, 'device': 'cpu'})
+    atomic_json(directory/'training_summary.json', {'fit_samples': int(len(y)), 'trials': len(trials),
+                                                   'best_selection_nmae': best, 'device': 'cpu',
+                                                   'model': kind, 'anchored': anchored,
+                                                   'cross_site_pooled': False})
+    return winner
+
+
+def train_source_tree(sources, records, c, seed, directory, source_dataset=None):
+    """Cross-site source-only XGBoost+Anchors (direct counterpart to bert_zeroshot_cal)."""
+    from xgboost import XGBRegressor
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    if source_dataset is None:
+        n_win = max(c['training']['train_windows'], len(sources) * 100)
+        x, y = sample_anchor_dataset(sources, n_win, c, seed_for(seed, 'source_tree_sampler'))
+    else:
+        x, y = source_dataset
+    rows = validation_rows(sources, records, c)
+    inputs = [build_input(s, r) for s, r in rows]
+    rng = np.random.default_rng(seed_for(seed, 'source_tree_search'))
+    trials, best, winner = [], float('inf'), None
+    for trial in range(c['training']['xgb_trials']):
+        params = {'n_estimators': int(rng.choice([200, 400, 600])), 'max_depth': int(rng.choice([4, 6, 8])),
+                  'learning_rate': float(rng.choice([.03, .07, .1])), 'subsample': .8,
+                  'colsample_bytree': .9, 'reg_lambda': float(rng.choice([1., 5., 10.]))}
+        model = XGBRegressor(**params, objective='reg:squarederror', tree_method='hist',
+                             n_jobs=c['execution']['threads'], random_state=seed)
+        model.fit(x, y)
+        predictor = TreePredictor(model, anchored=True)
+        score = _eval_selection_nmae(predictor, rows, inputs)
+        trials.append({'trial': trial, 'selection_nmae': score, **params})
+        if score < best:
+            best, winner = score, predictor
+    tmp = directory/'model.joblib.tmp'
+    joblib.dump(winner, tmp)
+    os.replace(tmp, directory/'model.joblib')
+    atomic_frame(pd.DataFrame(trials), directory/'search.csv')
+    atomic_json(directory/'training_summary.json', {
+        'fit_samples': int(len(y)), 'trials': len(trials), 'best_selection_nmae': best,
+        'device': 'cpu', 'model': 'xgb_anchor_zeroshot_cal', 'anchored': True,
+        'cross_site_pooled': True, 'n_source_sites': len(sources),
+        'source_sites': sorted(s.site for s in sources),
+    })
+    return winner
+
+
+def train_pooled_tree(kind, site, sources, records, c, seed, directory, source_dataset=None):
+    """Cross-site pooled (24 sources + target fit) tree with anchors and tuned target weight."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    if source_dataset is None:
+        n_win = max(c['training']['train_windows'], len(sources) * 100)
+        x_src, y_src = sample_anchor_dataset(sources, n_win, c, seed_for(seed, 'source_tree_sampler'))
+    else:
+        x_src, y_src = source_dataset
+    x_tgt, y_tgt = sample_anchor_dataset([site], c['training']['train_windows'], c,
+                                         seed_for(seed, site.site, 'tree_sampler'))
+    x = np.concatenate([x_src, x_tgt], axis=0)
+    y = np.concatenate([y_src, y_tgt], axis=0)
+    n_src, n_tgt = len(y_src), len(y_tgt)
+    rows = validation_rows([site], records, c)
+    inputs = [build_input(s, r) for s, r in rows]
+    rng = np.random.default_rng(seed_for(seed, kind, 'pooled_tree_search'))
+    trials, best, winner = [], float('inf'), None
+    for trial in range(c['training']['xgb_trials']):
+        target_ratio = float(rng.choice([0.5, 1.0, 2.0, 4.0]))
+        w_src = np.full(n_src, 1.0 / max(1, n_src), dtype=np.float32)
+        w_tgt = np.full(n_tgt, target_ratio / max(1, n_tgt), dtype=np.float32)
+        sample_weight = np.concatenate([w_src, w_tgt])
+        sample_weight *= len(sample_weight) / sample_weight.sum()
+        if kind == 'rf_anchor_pooled':
+            from sklearn.ensemble import RandomForestRegressor
+            params = {'n_estimators': 200, 'min_samples_leaf': int(rng.choice([2, 5, 10, 20])),
+                      'max_features': float(rng.choice([.5, .75, 1.]))}
+            max_samples = min(len(y), 50000)
+            model = RandomForestRegressor(**params, max_samples=max_samples,
+                                          n_jobs=c['execution']['threads'], random_state=seed)
+        else:
+            from xgboost import XGBRegressor
+            params = {'n_estimators': int(rng.choice([200, 400, 600])), 'max_depth': int(rng.choice([4, 6, 8])),
+                      'learning_rate': float(rng.choice([.03, .07, .1])), 'subsample': .8,
+                      'colsample_bytree': .9, 'reg_lambda': float(rng.choice([1., 5., 10.]))}
+            model = XGBRegressor(**params, objective='reg:squarederror', tree_method='hist',
+                                 n_jobs=c['execution']['threads'], random_state=seed)
+        model.fit(x, y, sample_weight=sample_weight)
+        predictor = TreePredictor(model, anchored=True)
+        score = _eval_selection_nmae(predictor, rows, inputs)
+        trials.append({'trial': trial, 'selection_nmae': score, 'target_weight_ratio': target_ratio, **params})
+        if score < best:
+            best, winner = score, predictor
+    tmp = directory/'model.joblib.tmp'
+    joblib.dump(winner, tmp)
+    os.replace(tmp, directory/'model.joblib')
+    atomic_frame(pd.DataFrame(trials), directory/'search.csv')
+    atomic_json(directory/'training_summary.json', {
+        'fit_samples': int(len(y)), 'source_samples': int(n_src), 'target_samples': int(n_tgt),
+        'trials': len(trials), 'best_selection_nmae': best, 'device': 'cpu',
+        'model': kind, 'anchored': True, 'cross_site_pooled': True,
+        'n_source_sites': len(sources), 'source_sites': sorted(s.site for s in sources),
+    })
+    return winner
+
+
+def train_mlp(site, records, c, seed, directory):
+    """Irvin et al. (2021) point-in-time ANN (MLP) baseline with selection-set tuning."""
+    from sklearn.neural_network import MLPRegressor
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    a, b = site.bounds['fit']
+    good = np.isfinite(site.y[a:b])
+    x = site.x[a:b][good]
+    y = (site.y[a:b][good]-site.state['y_mean'])/site.state['y_std']
+    rows = validation_rows([site], records, c)
+    inputs = [build_input(s, r) for s, r in rows]
+    rng = np.random.default_rng(seed_for(seed, 'mlp_search'))
+    arch_choices = [(64, 32), (128, 64), (128, 64, 32)]
+    trials, best, winner = [], float('inf'), None
+    n_trials = min(c['training']['xgb_trials'], 9)
+    for trial in range(n_trials):
+        arch = arch_choices[int(rng.integers(0, len(arch_choices)))]
+        alpha = float(rng.choice([1e-4, 1e-3, 1e-2]))
+        lr_init = float(rng.choice([1e-3, 3e-3]))
+        model = MLPRegressor(
+            hidden_layer_sizes=arch, activation='relu', solver='adam',
+            alpha=alpha, learning_rate_init=lr_init, batch_size=min(256, max(16, len(y) // 10)),
+            max_iter=200, early_stopping=True, validation_fraction=0.1,
+            n_iter_no_change=15, random_state=seed + trial,
+        )
+        model.fit(x, y)
+        predictor = TreePredictor(model, anchored=False)
+        score = _eval_selection_nmae(predictor, rows, inputs)
+        trials.append({'trial': trial, 'selection_nmae': score, 'hidden_layers': str(arch),
+                       'alpha': alpha, 'learning_rate_init': lr_init})
+        if score < best:
+            best, winner = score, predictor
+    tmp = directory/'model.joblib.tmp'
+    joblib.dump(winner, tmp)
+    os.replace(tmp, directory/'model.joblib')
+    atomic_frame(pd.DataFrame(trials), directory/'search.csv')
+    atomic_json(directory/'training_summary.json', {
+        'fit_samples': int(len(y)), 'trials': len(trials), 'best_selection_nmae': best,
+        'device': 'cpu', 'model': 'mlp', 'anchored': False, 'cross_site_pooled': False,
+    })
     return winner
 
 

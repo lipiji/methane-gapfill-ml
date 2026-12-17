@@ -1,0 +1,10 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_extra_mds_v1",
+  "features": ["baseline"],
+  "models": ["mds"],
+  "execution": {
+    "device": "cpu",
+    "threads": 8
+  }
+}

@@ -14,7 +14,10 @@ FEATURE_GROUPS = {'met_time_v2', 'soil_hydro_v2', 'baseline', 'baseline_soil_hyd
 SOIL_FEATURE_GROUPS = {'soil_hydro_v2', 'baseline_soil_hydro'}
 UNMANAGED_WETLAND_CLASSES = ['Bog', 'Fen', 'Marsh', 'Swamp',
                              'Wet tundra', 'Salt marsh', 'Mangrove', 'MANGROVE']
-MODELS = ['linear', 'xgb', 'xgb_anchor', 'rf', 'saits', 'mds',
+MODELS = ['linear', 'xgb', 'xgb_anchor', 'rf', 'rf_anchor', 'mlp',
+          'xgb_anchor_zeroshot_cal', 'xgb_anchor_pooled', 'rf_anchor_pooled',
+          'saits', 'mds',
+          'bilstm_scratch', 'bilstm_pretrained', 'bilstm_zeroshot_cal',
           'bert_scratch', 'bert_pretrained', 'bert_scratch_long', 'bert_joint',
           'bert_zeroshot', 'bert_zeroshot_cal',
           'gpt_scratch', 'gpt_pretrained',
@@ -193,10 +196,21 @@ def validate(c):
 
 
 def needs_source(c):
-    return any(m.endswith('pretrained') or m in {'bert_joint', 'bert_zeroshot', 'bert_zeroshot_cal'}
-               for m in c['models'])
+    return any(m.endswith('pretrained') or m in {
+        'bert_joint', 'bert_zeroshot', 'bert_zeroshot_cal',
+        'bilstm_zeroshot_cal',
+        'xgb_anchor_zeroshot_cal', 'xgb_anchor_pooled', 'rf_anchor_pooled',
+    } for m in c['models'])
 
 
 def is_causal_model(name):
     # causal_* remains an alias for older AFM configuration files.
     return name.startswith(('gpt_', 'causal_'))
+
+
+def encoder_backbone(name):
+    if name.startswith('bilstm_'):
+        return 'bilstm'
+    if is_causal_model(name):
+        return 'causal'
+    return 'bidirectional'

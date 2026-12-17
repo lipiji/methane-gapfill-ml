@@ -86,6 +86,10 @@
 - [x] Exp 3 的 `10% / 25% / 50%` 均复用同一份 `EXP12` 预训练权重（153 个任务 `initialization_checkpoint_sha256` 逐位一致）；
 - [x] `saits` 已完整运行（`paper_results/fluxbert_exp1_saits_baseline_v1`）；
 - [ ] **Group 2（`Baseline + Soil/Hydrology`）待服务器运行**：已完成全量 45 站物理核验并冻结 `configs/afm/feature_map_verified.csv`（发现并修正上游 FLUXNET-CH4 三处 `WTD` 正负号倒置：`FI-Sii`、`FI-Si2`、`DE-Hte` 乘以 `-1` 统一为水面高于地表为正；剔除 `US-Atq` 存在 6 个月季节相位倒置的异常 `TS_1..3`；全部 `SWC` 确认为 `%` 单位、`TS` 确认为 `degC`）。服务器执行 `bash run_fluxbert_paper.sh soil` 即可跑完 Group 2。
+- [ ] **审稿人补充基线（待服务器运行）**：已新增 3 套独立附加配置（复用同一冻结协议与 17 站/24 源站，不重跑已有 8 Run）：
+  - `extra_ml`（纯 CPU，`fluxbert_extra_ml_baselines.json`）：`rf`、`rf_anchor`、`mlp`（Irvin 2021 ANN）、`xgb_anchor_zeroshot_cal`（24 源站零样本校准）、`xgb_anchor_pooled` & `rf_anchor_pooled`（24 源站 + 目标站跨站联合训练，正面拆解“数据量 vs Transformer 架构”贡献）；
+  - `bilstm`（单卡 GPU，`fluxbert_extra_bilstm.json`）：`bilstm_scratch` / `bilstm_zeroshot_cal` / `bilstm_pretrained`（4L-768, 14.50M，同布局跨站预训练循环网络对照）；
+  - `mds`（纯 CPU + R/`REddyProc`，`fluxbert_extra_mds.json`）：官方 `REddyProc` MDS 行业标准基线。
 
 ### B. 论文写作必查（写作遗漏检查）
 - [ ] 核实全文不再残留旧 Word 稿（`pr² = 0.698 / 0.363`、`all` 组 `0.760 / 0.790`、测试内标定、FluxGPT）数字与说法；

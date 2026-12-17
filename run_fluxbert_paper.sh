@@ -19,7 +19,7 @@
 #   SKIP_TESTS=0                               # 1=跳过启动前 pytest 自检
 #
 # 也可单跑某一阶段：
-#   bash run_fluxbert_paper.sh [all|check|exp12|exp3|exp4|saits|scaling|soil|smoke]
+#   bash run_fluxbert_paper.sh [all|check|exp12|exp3|exp4|saits|scaling|soil|extra_ml|bilstm|mds|extra|smoke]
 # ==============================================================================
 set -euo pipefail
 
@@ -158,6 +158,31 @@ step_soil() {
   fi
 }
 
+step_extra_ml() {
+  banner "Step 9a: 补充传统/跨站联合机器学习基线 (RF, RF+Anchors, MLP, Pooled XGB/RF+Anchors)"
+  python run_afm.py --protocol external \
+    --config configs/afm/fluxbert_extra_ml_baselines.json \
+    --data-dir "$DATA_DIR" \
+    --device cpu
+}
+
+step_bilstm() {
+  run_cfg "Step 9b: 跨站预训练 BiLSTM 序列骨干对照 (4L-768, Scratch / ZeroShot-Cal / Pretrained)" \
+    configs/afm/fluxbert_extra_bilstm.json
+}
+
+step_mds() {
+  if command -v Rscript >/dev/null 2>&1 && Rscript -e 'quit(status=ifelse(requireNamespace("REddyProc", quietly=TRUE), 0, 1))' >/dev/null 2>&1; then
+    banner "Step 9c: 官方 REddyProc MDS 基线"
+    python run_afm.py --protocol external \
+      --config configs/afm/fluxbert_extra_mds.json \
+      --data-dir "$DATA_DIR" \
+      --device cpu
+  else
+    banner "Step 9c: 跳过 MDS（当前环境未检测到 Rscript 或 R 包 REddyProc；安装命令：conda install -c conda-forge r-base r-reddyproc）"
+  fi
+}
+
 print_summary() {
   banner "全部阶段汇总与收敛审计"
   python -c "
@@ -174,6 +199,9 @@ runs = [
     'fluxbert_scaling_12l_baseline_v1',
     'fluxbert_scaling_24l_baseline_v1',
     'fluxbert_exp1_2_soil_v1',
+    'fluxbert_extra_ml_baselines_v1',
+    'fluxbert_extra_bilstm_v1',
+    'fluxbert_extra_mds_v1',
 ]
 for name in runs:
     d = root / name
@@ -250,6 +278,30 @@ case "$STAGE" in
     step_soil
     print_summary
     ;;
+  extra_ml)
+    DEVICE="cpu"
+    preflight
+    step_extra_ml
+    print_summary
+    ;;
+  bilstm)
+    preflight
+    step_bilstm
+    print_summary
+    ;;
+  mds)
+    DEVICE="cpu"
+    preflight
+    step_mds
+    print_summary
+    ;;
+  extra)
+    preflight
+    step_extra_ml
+    step_bilstm
+    step_mds
+    print_summary
+    ;;
   all)
     preflight
     step_check
@@ -262,7 +314,7 @@ case "$STAGE" in
     print_summary
     ;;
   *)
-    echo "Unknown stage: $STAGE (use all|check|exp12|exp3|exp4|saits|scaling|soil|smoke)" >&2
+    echo "Unknown stage: $STAGE (use all|check|exp12|exp3|exp4|saits|scaling|soil|extra_ml|bilstm|mds|extra|smoke)" >&2
     exit 1
     ;;
 esac

@@ -283,6 +283,7 @@ def test_14day_window_forward_backward_and_paper_configs_valid(tmp_path):
         'fluxbert_exp3_frac10.json', 'fluxbert_exp3_frac25.json', 'fluxbert_exp3_frac50.json',
         'fluxbert_exp4_14d.json', 'fluxbert_scaling_12l.json', 'fluxbert_scaling_24l.json',
         'fluxbert_smoke.json', 'fluxbert_exp1_2_soil.json',
+        'fluxbert_extra_ml_baselines.json', 'fluxbert_extra_bilstm.json', 'fluxbert_extra_mds.json',
     ]:
         ov = {'data': {'archive_root': str(tmp_path), 'metadata_path': str(meta)}}
         if 'soil' in name:
@@ -378,4 +379,66 @@ def test_run_afm_cli_source_run_id_override_and_saits_dict_output(tmp_path):
     for as_dict in (False, True):
         out = SaitsPredictor(DummySaits(as_dict)).predict([inp])
         np.testing.assert_allclose(out[0], [7.0, 7.0])
+
+
+def test_extra_ml_baselines_rf_mlp_and_pooled_cross_site_trees(tmp_path):
+    c = make_env(tmp_path)
+    c['run_id'] = 'extra_ml_test'
+    c['models'] = ['rf', 'rf_anchor', 'mlp', 'xgb_anchor_zeroshot_cal', 'xgb_anchor_pooled', 'rf_anchor_pooled']
+    c['training']['train_windows'] = 8
+    c['training']['xgb_trials'] = 2
+    runner.prepare(c)
+    runner.train(c)
+    runner.predict(c)
+    runner.score(c)
+    report(c)
+    root = runner.root_for(c)
+
+    # Verify source-only XGB+Anchors checkpoint created once
+    src_dir = root / 'sources/baseline__11__xgb_anchor'
+    assert (src_dir / 'model.joblib').exists()
+    assert runner.completed(src_dir)
+
+    zs_sum = json.loads((root / 'tasks/T-01__baseline__11__xgb_anchor_zeroshot_cal/training_summary.json').read_text())
+    assert zs_sum['target_fch4_used_in_training'] is False
+    assert zs_sum['target_fch4_used_in_normalization'] is True
+
+    pooled_sum = json.loads((root / 'tasks/T-01__baseline__11__xgb_anchor_pooled/training_summary.json').read_text())
+    assert pooled_sum['cross_site_pooled'] is True
+    assert pooled_sum['source_samples'] > 0 and pooled_sum['target_samples'] > 0
+
+    ms = pd.read_csv(root / 'metrics_by_site.csv')
+    assert set(ms['model']) == set(c['models'])
+    assert ms['nmae'].notna().all()
+
+
+def test_bilstm_cross_site_pretraining_and_zeroshot_cal(tmp_path):
+    torch.set_num_threads(1)
+    c = make_env(tmp_path)
+    c['run_id'] = 'extra_bilstm_test'
+    c['models'] = ['bilstm_scratch', 'bilstm_zeroshot_cal', 'bilstm_pretrained']
+    runner.prepare(c)
+    runner.train(c)
+    runner.predict(c)
+    runner.score(c)
+    report(c)
+    root = runner.root_for(c)
+
+    src_dir = root / 'sources/baseline__11__bilstm'
+    assert (src_dir / 'best.pt').exists()
+    assert runner.completed(src_dir)
+
+    pre_sum = json.loads((root / 'tasks/T-01__baseline__11__bilstm_pretrained/training_summary.json').read_text())
+    assert 'FluxBiLSTM' in pre_sum['model_spec']['implementation']
+    assert '_BiLSTMEncoderModule' in pre_sum['model_spec']['network']
+    assert pre_sum['initialization_checkpoint_sha256'] is not None
+
+    audit = pd.read_csv(root / 'convergence_audit.csv')
+    assert len(audit) == 3  # source bilstm + bilstm_scratch + bilstm_pretrained
+    contrasts = pd.read_csv(root / 'paired_contrasts.csv')
+    assert 'F9_bilstm' in set(contrasts['family'])
+    ms = pd.read_csv(root / 'metrics_by_site.csv')
+    assert set(ms['model']) == {'bilstm_scratch', 'bilstm_zeroshot_cal', 'bilstm_pretrained'}
+    assert ms['nmae'].notna().all()
+
 

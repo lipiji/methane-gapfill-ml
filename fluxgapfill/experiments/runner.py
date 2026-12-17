@@ -9,7 +9,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from .config import is_causal_model, needs_source
+from .config import encoder_backbone, is_causal_model, needs_source
 from .data import load_site, prepare_inventory
 from .io import atomic_frame, atomic_json, code_hash, digest, environment, file_hash, read_json
 from .scenes import build_input, make_scenes, truth
@@ -145,7 +145,8 @@ def mark_complete(directory, files, name='trained.json', extra=None):
 
 
 def source_directory(root, feature, seed, causal):
-    return root/'sources'/f'{feature}__{seed}__{"causal" if causal else "bidirectional"}'
+    tag = causal if isinstance(causal, str) else ('causal' if causal else 'bidirectional')
+    return root/'sources'/f'{feature}__{seed}__{tag}'
 
 
 def resolve_source_directory(c, feature, seed, causal):
@@ -155,7 +156,10 @@ def resolve_source_directory(c, feature, seed, causal):
 
 
 def train(c):
-    from .baselines import preflight_optional, train_saits, train_tree
+    from .baselines import (
+        preflight_optional, sample_anchor_dataset, train_mlp,
+        train_pooled_tree, train_saits, train_source_tree, train_tree,
+    )
     from .network import compute_source_y_stats, train_encoder
     root = root_for(c)
     check_manifest(c)
@@ -174,12 +178,14 @@ def train(c):
             source_config = copy.deepcopy(c)
             source_config['training']['fit_fraction'] = 1.  # target-label efficiency does not reduce source data
             sources = [load_site(root, site, feature, source_config, seed) for site, role in roles.items() if role == 'source']
-            for causal in [False, True]:
-                model_names = (['gpt_pretrained', 'causal_pretrained'] if causal
-                               else ['bert_pretrained', 'bert_zeroshot', 'bert_zeroshot_cal'])
+            for backbone, model_names in [
+                ('bidirectional', ['bert_pretrained', 'bert_zeroshot', 'bert_zeroshot_cal']),
+                ('causal', ['gpt_pretrained', 'causal_pretrained']),
+                ('bilstm', ['bilstm_pretrained', 'bilstm_zeroshot_cal']),
+            ]:
                 if not any(name in c['models'] for name in model_names):
                     continue
-                directory = resolve_source_directory(c, feature, seed, causal)
+                directory = resolve_source_directory(c, feature, seed, backbone)
                 if c['data'].get('source_run_id'):
                     if not completed(directory):
                         raise RuntimeError(f'Referenced source_run_id checkpoint not complete: {directory}')
@@ -192,8 +198,9 @@ def train(c):
                         raise RuntimeError(f'Referenced source_run_id source pool differs from current run: {directory}')
                     print(f'Reusing verified source checkpoint: {directory}', flush=True)
                 elif not completed(directory):
-                    print(f'Pretraining {feature}, seed {seed}, causal={causal}', flush=True)
-                    train_encoder(sources, seed_records, c, seed, directory, c['training']['source_steps'], causal)
+                    print(f'Pretraining {feature}, seed {seed}, backbone={backbone}', flush=True)
+                    train_encoder(sources, seed_records, c, seed, directory, c['training']['source_steps'],
+                                  causal=(backbone == 'causal'), backbone=backbone)
                     atomic_json(directory/'preprocessing.json', {s.site: s.state for s in sources})
                     atomic_json(directory/'source_y_stats.json', compute_source_y_stats(sources))
                     src_files = ['best.pt', 'preprocessing.json', 'source_y_stats.json',
@@ -201,6 +208,38 @@ def train(c):
                     if c['training'].get('keep_resume_checkpoint', True):
                         src_files.append('last.pt')
                     mark_complete(directory, [directory/n for n in src_files])
+
+            # Cross-site tree source sampling & source-only XGB+Anchors (once per feature/seed)
+            pooled_tree_models = {'xgb_anchor_zeroshot_cal', 'xgb_anchor_pooled', 'rf_anchor_pooled'}
+            source_tree_dataset = None
+            if pooled_tree_models & set(c['models']):
+                need_src_data = any(
+                    not completed(root/'tasks'/task_id(sn, feature, seed, m))
+                    for sn in c['data']['target_sites']
+                    for m in ('xgb_anchor_pooled', 'rf_anchor_pooled') if m in c['models']
+                )
+                src_tree_dir = resolve_source_directory(c, feature, seed, 'xgb_anchor')
+                need_src_tree = ('xgb_anchor_zeroshot_cal' in c['models']
+                                 and not c['data'].get('source_run_id')
+                                 and not completed(src_tree_dir))
+                if need_src_data or need_src_tree:
+                    from .io import seed_for
+                    n_win = max(c['training']['train_windows'], len(sources) * 100)
+                    print(f'Sampling {n_win} cross-site anchor windows from {len(sources)} sources (seed={seed})...', flush=True)
+                    source_tree_dataset = sample_anchor_dataset(sources, n_win, c, seed_for(seed, 'source_tree_sampler'))
+                if 'xgb_anchor_zeroshot_cal' in c['models']:
+                    if c['data'].get('source_run_id'):
+                        if not completed(src_tree_dir):
+                            raise RuntimeError(f'Referenced source_run_id tree checkpoint not complete: {src_tree_dir}')
+                    elif not completed(src_tree_dir):
+                        print(f'Training cross-site source-only xgb_anchor ({feature}, seed {seed})', flush=True)
+                        train_source_tree(sources, seed_records, c, seed, src_tree_dir,
+                                          source_dataset=source_tree_dataset)
+                        mark_complete(src_tree_dir, [
+                            src_tree_dir/'model.joblib', src_tree_dir/'search.csv',
+                            src_tree_dir/'training_summary.json',
+                        ])
+
             for site_name in c['data']['target_sites']:
                 site = load_site(root, site_name, feature, c, seed)
                 for model in c['models']:
@@ -212,14 +251,34 @@ def train(c):
                     atomic_json(directory/'preprocessing.json', site.state)
                     started = time.perf_counter()
                     files = [directory/'preprocessing.json']
-                    if model in ['xgb', 'xgb_anchor', 'rf']:
+                    if model in ['xgb', 'xgb_anchor', 'rf', 'rf_anchor']:
                         train_tree(model, site, seed_records, c, seed, directory)
                         files += [directory/'model.joblib', directory/'search.csv']
+                    elif model == 'mlp':
+                        train_mlp(site, seed_records, c, seed, directory)
+                        files += [directory/'model.joblib', directory/'search.csv']
+                    elif model in ['xgb_anchor_pooled', 'rf_anchor_pooled']:
+                        train_pooled_tree(model, site, sources, seed_records, c, seed, directory,
+                                          source_dataset=source_tree_dataset)
+                        files += [directory/'model.joblib', directory/'search.csv']
+                    elif model == 'xgb_anchor_zeroshot_cal':
+                        src_dir = resolve_source_directory(c, feature, seed, 'xgb_anchor')
+                        src_ckpt = src_dir/'model.joblib'
+                        atomic_json(directory/'training_summary.json', {
+                            'training': 'none_zeroshot', 'model': model,
+                            'zero_shot_mode': 'target_site_scale_calibration',
+                            'source_checkpoint': str(src_ckpt),
+                            'source_checkpoint_sha256': file_hash(src_ckpt),
+                            'source_run_id': c['data'].get('source_run_id') or c['run_id'],
+                            'target_fch4_used_in_training': False,
+                            'target_fch4_used_in_normalization': True,
+                        })
                     elif model == 'saits':
                         train_saits(site, seed_records, c, seed, directory)
                         files += [directory/'saits.pt']
-                    elif model in ['bert_zeroshot', 'bert_zeroshot_cal']:
-                        src_dir = resolve_source_directory(c, feature, seed, False)
+                    elif model in ['bert_zeroshot', 'bert_zeroshot_cal', 'bilstm_zeroshot_cal']:
+                        backbone = encoder_backbone(model)
+                        src_dir = resolve_source_directory(c, feature, seed, backbone)
                         src_ckpt = src_dir/'best.pt'
                         src_stats = read_json(src_dir/'source_y_stats.json')
                         strict = (model == 'bert_zeroshot')
@@ -234,11 +293,13 @@ def train(c):
                             'target_fch4_used_in_normalization': not strict,
                         })
                     elif model not in ['linear', 'mds']:
-                        causal = is_causal_model(model)
-                        initialize = resolve_source_directory(c, feature, seed, causal)/'best.pt' if model.endswith('pretrained') else None
+                        backbone = encoder_backbone(model)
+                        causal = (backbone == 'causal')
+                        initialize = resolve_source_directory(c, feature, seed, backbone)/'best.pt' if model.endswith('pretrained') else None
                         steps = c['training']['long_steps' if model.endswith('_long') else 'joint_steps' if model == 'bert_joint' else 'target_steps']
                         train_encoder([site], seed_records, c, seed, directory, steps, causal,
-                                      initialize=initialize, joint_sources=sources if model == 'bert_joint' else None)
+                                      initialize=initialize, joint_sources=sources if model == 'bert_joint' else None,
+                                      backbone=backbone)
                         files += [directory/'best.pt', directory/'learning_curve.csv']
                         if c['training'].get('keep_resume_checkpoint', True):
                             files.append(directory/'last.pt')
@@ -275,18 +336,23 @@ def predict(c, splits=('calibration', 'test')):
             predictor = Linear()
         elif model == 'mds':
             predictor = MdsPredictor(c['execution']['rscript'])
-        elif model in ['xgb', 'xgb_anchor', 'rf']:
+        elif model in ['xgb', 'xgb_anchor', 'rf', 'rf_anchor', 'mlp', 'xgb_anchor_pooled', 'rf_anchor_pooled']:
             predictor = joblib.load(directory/'model.joblib')
+        elif model == 'xgb_anchor_zeroshot_cal':
+            src_dir = resolve_source_directory(c, feature, seed, 'xgb_anchor')
+            predictor = joblib.load(src_dir/'model.joblib')
         elif model == 'saits':
             predictor = load_saits(directory/'saits.pt', site, c)
-        elif model in ['bert_zeroshot', 'bert_zeroshot_cal']:
-            src_dir = resolve_source_directory(c, feature, seed, False)
-            predictor = load_encoder(src_dir/'best.pt', site, c, False)
+        elif model in ['bert_zeroshot', 'bert_zeroshot_cal', 'bilstm_zeroshot_cal']:
+            backbone = encoder_backbone(model)
+            src_dir = resolve_source_directory(c, feature, seed, backbone)
+            predictor = load_encoder(src_dir/'best.pt', site, c, causal=False, backbone=backbone)
             if model == 'bert_zeroshot':
                 src_stats = read_json(src_dir/'source_y_stats.json')
                 y_norm = (src_stats['pooled_mean'], src_stats['pooled_std'])
         else:
-            predictor = load_encoder(directory/'best.pt', site, c, is_causal_model(model))
+            backbone = encoder_backbone(model)
+            predictor = load_encoder(directory/'best.pt', site, c, causal=(backbone == 'causal'), backbone=backbone)
         selected = [r for r in records if r['site'] == site_name and r['seed'] == seed and r['split'] in splits]
         if not selected:
             raise ValueError(f'No held-out scenes for {site_name}/{seed}')

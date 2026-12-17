@@ -256,6 +256,54 @@ class _SeqEncoderModule(nn.Module):
         return self.pred_head(h).squeeze(-1)
 
 
+class _BiLSTMEncoderModule(nn.Module):
+    """Bidirectional LSTM sequence encoder over the identical FluxBERT input layout."""
+
+    def __init__(
+        self,
+        input_dim: int,
+        d_model: int = 96,
+        num_layers: int = 3,
+        dropout: float = 0.1,
+    ):
+        super().__init__()
+        if d_model % 2 != 0:
+            raise ValueError('BiLSTM requires an even d_model')
+        self.input_proj = nn.Sequential(
+            nn.Linear(input_dim, d_model),
+            nn.LayerNorm(d_model),
+        )
+        self.encoder = nn.LSTM(
+            input_size=d_model,
+            hidden_size=d_model // 2,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=dropout if num_layers > 1 else 0.0,
+            bidirectional=True,
+        )
+        self.norm = nn.LayerNorm(d_model)
+        self.pred_head = nn.Sequential(
+            nn.Linear(d_model, d_model // 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(d_model // 2, 1),
+        )
+        self._init_weights()
+
+    def _init_weights(self):
+        for m in self.modules():
+            if isinstance(m, nn.Linear):
+                nn.init.xavier_uniform_(m.weight)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+
+    def forward(self, x: 'torch.Tensor') -> 'torch.Tensor':
+        h = self.input_proj(x)
+        h, _ = self.encoder(h)
+        h = self.norm(h)
+        return self.pred_head(h).squeeze(-1)
+
+
 # ---------------------------------------------------------------------------
 # Shared BaseModel subclass
 # ---------------------------------------------------------------------------
@@ -929,6 +977,22 @@ class FluxBERT(_FluxSeqBase):
     """
     causal = False
     center_at_end = False
+
+
+class FluxBiLSTM(_FluxSeqBase):
+    """Bidirectional LSTM baseline sharing FluxBERT's exact window & mask layout."""
+    causal = False
+    center_at_end = False
+
+    def initialize_network(self, n_features, device):
+        self._device = torch.device(device)
+        self.net_ = _BiLSTMEncoderModule(
+            input_dim=n_features + 2 * self.n_time_freq + 2,
+            d_model=self.d_model,
+            num_layers=self.num_layers,
+            dropout=self.dropout,
+        ).to(self._device)
+        return self
 
 
 class FluxGPT(_FluxSeqBase):

@@ -1,0 +1,24 @@
+{
+  "extends": "fluxbert_base.json",
+  "run_id": "fluxbert_extra_bilstm_v1",
+  "features": ["baseline"],
+  "models": [
+    "bilstm_scratch",
+    "bilstm_zeroshot_cal",
+    "bilstm_pretrained"
+  ],
+  "network": {
+    "d_model": 768,
+    "heads": 12,
+    "layers": 4,
+    "feedforward": 3072,
+    "dropout": 0.1,
+    "time_frequencies": 6,
+    "norm_first": true,
+    "activation": "gelu"
+  },
+  "training": {
+    "lr": 0.0005,
+    "warmup_steps": 300
+  }
+}

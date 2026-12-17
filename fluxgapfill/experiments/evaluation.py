@@ -169,7 +169,8 @@ def paired_statistics(metrics, c, root):
                 ('F5_zeroshot', 'bert_zeroshot', ['bert_scratch', 'bert_pretrained', 'bert_zeroshot_cal', 'linear', 'xgb', 'xgb_anchor'], [None]),
                 ('F6_scratch', 'bert_scratch', ['linear', 'xgb', 'xgb_anchor', 'saits'], [None]),
                 ('F7_long_gap', 'bert_pretrained', ['bert_scratch', 'linear', 'xgb_anchor'], [672]),
-                ('F8_pretrained_vs_baselines', 'bert_pretrained', ['linear', 'xgb'], [None])]:
+                ('F8_pretrained_vs_baselines', 'bert_pretrained', ['linear', 'xgb', 'rf', 'rf_anchor', 'mlp', 'xgb_anchor_pooled', 'rf_anchor_pooled', 'bilstm_pretrained'], [None]),
+                ('F9_bilstm', 'bilstm_pretrained', ['bilstm_scratch', 'bilstm_zeroshot_cal'], [None])]:
             for comparator in comparators:
                 for gap in gaps:
                     base = avg[(avg.feature == feature) & (avg.model == reference)]
@@ -217,7 +218,7 @@ def paired_statistics(metrics, c, root):
         for unit in ['site', 'spatial_cluster']:
             for family, size in [('F1', 6), ('F2', 4), ('F3_secondary', 6), ('F4_gpt_secondary', 2),
                                  ('F5_zeroshot', 6), ('F6_scratch', 4), ('F7_long_gap', 3),
-                                 ('F8_pretrained_vs_baselines', 2)]:
+                                 ('F8_pretrained_vs_baselines', 8), ('F9_bilstm', 2)]:
                 mask = (frame.family == family) & (frame.inference_unit == unit)
                 frame.loc[mask, 'p_holm'] = holm(frame.loc[mask, 'p_raw'], size)
                 frame.loc[mask, 'planned_family_size'] = size
