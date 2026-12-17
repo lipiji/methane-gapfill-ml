@@ -1,0 +1,3 @@
+family,feature,reference,comparator,gap_steps,n_sites,n_wins,delta_nmae,ci_low,ci_high,p_raw,inference_unit,spatial_independence_assumed,n_units,coordinates_complete,p_holm,planned_family_size
+F1,baseline,bert_pretrained,bert_scratch,0,17,16,-0.0988418163681342,-0.20409750557204479,-0.029849844689187038,4.57763671875e-05,site,True,17,True,0.000274658203125,6.0
+F1,baseline,bert_pretrained,bert_scratch,0,17,16,-0.0988418163681342,-0.2313990625579391,-0.033648832865639466,0.00048828125,spatial_cluster,False,12,True,0.0029296875,6.0

@@ -1,0 +1,8 @@
+{
+  "split": "calibration",
+  "test_rows_used": 0,
+  "method": "ceil((n_blocks+1)*coverage) order statistic of gap maximum absolute residual",
+  "unsupported_rank": "missing interval; never silently cap at the largest residual",
+  "dependence_caveat": "Time dependence, overlapping context windows and distribution shift preclude an automatic coverage guarantee.",
+  "integrals": "Calibrated independently on complete-truth gaps; never sum point interval widths."
+}

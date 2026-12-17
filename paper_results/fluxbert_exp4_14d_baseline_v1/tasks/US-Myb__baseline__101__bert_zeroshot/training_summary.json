@@ -1,0 +1,42 @@
+{
+  "training": "none_zeroshot",
+  "model": "bert_zeroshot",
+  "zero_shot_mode": "strict_source_scale",
+  "source_checkpoint": "/data/pjli/workspace/jiaxing/methane-gapfill-ml/data/afm_runs/fluxbert_exp4_14d_baseline_v1/sources/baseline__101__bidirectional/best.pt",
+  "source_checkpoint_sha256": "600a89e7afbfb120937d26ad8c0869a9d3713600f4840ebb2dd188b2c19edc5f",
+  "source_run_id": "fluxbert_exp4_14d_baseline_v1",
+  "source_y_stats": {
+    "pooled_mean": 75.14264860894778,
+    "pooled_std": 224.6303879148033,
+    "site_mean_median": 25.588435402845043,
+    "site_std_median": 29.827785295317764,
+    "n_source_sites": 22,
+    "n_source_fit_obs": 207172,
+    "source_sites": [
+      "BW-Gum",
+      "DE-Hte",
+      "DE-SfN",
+      "DE-Zrk",
+      "FR-LGt",
+      "HK-MPM",
+      "ID-Pag",
+      "MY-MLM",
+      "RU-Cok",
+      "US-A03",
+      "US-A10",
+      "US-Atq",
+      "US-Beo",
+      "US-Bes",
+      "US-DPW",
+      "US-Ivo",
+      "US-LA2",
+      "US-MRM",
+      "US-NC4",
+      "US-NGB",
+      "US-ORv",
+      "US-StJ"
+    ]
+  },
+  "target_fch4_used_in_training": false,
+  "target_fch4_used_in_normalization": false
+}

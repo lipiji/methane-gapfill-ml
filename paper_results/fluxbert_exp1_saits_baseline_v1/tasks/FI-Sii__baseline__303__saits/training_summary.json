@@ -1,0 +1,9 @@
+{
+  "implementation": "PyPOTS.SAITS",
+  "train_windows": 1500,
+  "epochs_max": 20,
+  "mask": "official native MIT random mask",
+  "selection": "official validation MSE on withheld normalized FCH4",
+  "compute_matched": false,
+  "cross_site_pretraining": false
+}

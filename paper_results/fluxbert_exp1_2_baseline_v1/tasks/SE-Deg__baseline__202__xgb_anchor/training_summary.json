@@ -1,0 +1,6 @@
+{
+  "fit_samples": 103333,
+  "trials": 12,
+  "best_selection_nmae": 0.13816680717276147,
+  "device": "cpu"
+}

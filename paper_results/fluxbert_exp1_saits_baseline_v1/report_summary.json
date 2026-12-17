@@ -1,0 +1,23 @@
+{
+  "targets": 17,
+  "seeds": 3,
+  "features": [
+    "baseline"
+  ],
+  "models": [
+    "saits"
+  ],
+  "publication": true,
+  "figures": [
+    "F01_gap_support",
+    "F02_gap_response_baseline",
+    "F04_interval_coverage_baseline",
+    "F05_complete_gap_integrals_baseline"
+  ],
+  "source_sites": 0,
+  "primary_eligible_test_cells": 249,
+  "test_cells": 255,
+  "transformer_curves": 0,
+  "curves_best_at_last_eval": 0,
+  "curves_stopped_early": 0
+}

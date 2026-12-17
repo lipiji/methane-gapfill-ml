@@ -1,0 +1,32 @@
+{
+  "pooled_mean": 75.14264860894778,
+  "pooled_std": 224.6303879148033,
+  "site_mean_median": 25.588435402845043,
+  "site_std_median": 29.827785295317764,
+  "n_source_sites": 22,
+  "n_source_fit_obs": 207172,
+  "source_sites": [
+    "BW-Gum",
+    "DE-Hte",
+    "DE-SfN",
+    "DE-Zrk",
+    "FR-LGt",
+    "HK-MPM",
+    "ID-Pag",
+    "MY-MLM",
+    "RU-Cok",
+    "US-A03",
+    "US-A10",
+    "US-Atq",
+    "US-Beo",
+    "US-Bes",
+    "US-DPW",
+    "US-Ivo",
+    "US-LA2",
+    "US-MRM",
+    "US-NC4",
+    "US-NGB",
+    "US-ORv",
+    "US-StJ"
+  ]
+}

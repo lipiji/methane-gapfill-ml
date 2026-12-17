@@ -1,0 +1,26 @@
+{
+  "targets": 17,
+  "seeds": 3,
+  "features": [
+    "baseline"
+  ],
+  "models": [
+    "bert_scratch",
+    "bert_pretrained"
+  ],
+  "publication": true,
+  "figures": [
+    "F01_gap_support",
+    "F02_gap_response_baseline",
+    "F03_pretraining_site_effects_baseline",
+    "F04_interval_coverage_baseline",
+    "F05_complete_gap_integrals_baseline",
+    "F06_learning_curves"
+  ],
+  "source_sites": 24,
+  "primary_eligible_test_cells": 498,
+  "test_cells": 510,
+  "transformer_curves": 105,
+  "curves_best_at_last_eval": 0,
+  "curves_stopped_early": 104
+}
