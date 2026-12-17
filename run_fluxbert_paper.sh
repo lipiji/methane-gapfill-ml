@@ -19,7 +19,7 @@
 #   SKIP_TESTS=0                               # 1=跳过启动前 pytest 自检
 #
 # 也可单跑某一阶段：
-#   bash run_fluxbert_paper.sh [all|check|exp12|exp3|exp4|saits|scaling|soil|extra_ml|bilstm|mds|extra|smoke]
+#   bash run_fluxbert_paper.sh [all|check|exp12|exp3|exp4|saits|scaling|soil|extra_ml|bilstm|mds|extra|afm_diag|smoke]
 # ==============================================================================
 set -euo pipefail
 
@@ -183,6 +183,15 @@ step_mds() {
   fi
 }
 
+step_afm_diag() {
+  banner "Step 10: 零重训 AFM 陆气物理与统计诊断全集 (E00 泄漏/预算, E02 水位气温响应/P90峰值/中央1/3, E03 2x2尺度分解, E04 气象置换, E05 连续7-180d新站, E06 12h/18h+真实缺口, E07 LOO+10k检验)"
+  python run_afm_diagnostics.py \
+    --runs-root data/afm_runs \
+    --out-dir data/afm_runs/fluxbert_afm_diagnostics_v1 \
+    --feature-map configs/afm/feature_map_verified.csv \
+    --device "$DEVICE"
+}
+
 print_summary() {
   banner "全部阶段汇总与收敛审计"
   python -c "
@@ -302,6 +311,10 @@ case "$STAGE" in
     step_mds
     print_summary
     ;;
+  afm_diag)
+    preflight
+    step_afm_diag
+    ;;
   all)
     preflight
     step_check
@@ -314,7 +327,7 @@ case "$STAGE" in
     print_summary
     ;;
   *)
-    echo "Unknown stage: $STAGE (use all|check|exp12|exp3|exp4|saits|scaling|soil|extra_ml|bilstm|mds|extra|smoke)" >&2
+    echo "Unknown stage: $STAGE (use all|check|exp12|exp3|exp4|saits|scaling|soil|extra_ml|bilstm|mds|extra|afm_diag|smoke)" >&2
     exit 1
     ;;
 esac

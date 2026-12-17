@@ -209,8 +209,9 @@ def train(c):
                         src_files.append('last.pt')
                     mark_complete(directory, [directory/n for n in src_files])
 
-            # Cross-site tree source sampling & source-only XGB+Anchors (once per feature/seed)
-            pooled_tree_models = {'xgb_anchor_zeroshot_cal', 'xgb_anchor_pooled', 'rf_anchor_pooled'}
+            # Cross-site tree source sampling & source-only XGB/RF+Anchors (once per feature/seed)
+            pooled_tree_models = {'xgb_anchor_zeroshot_cal', 'rf_anchor_zeroshot_cal',
+                                  'xgb_anchor_pooled', 'rf_anchor_pooled'}
             source_tree_dataset = None
             if pooled_tree_models & set(c['models']):
                 need_src_data = any(
@@ -218,23 +219,31 @@ def train(c):
                     for sn in c['data']['target_sites']
                     for m in ('xgb_anchor_pooled', 'rf_anchor_pooled') if m in c['models']
                 )
-                src_tree_dir = resolve_source_directory(c, feature, seed, 'xgb_anchor')
-                need_src_tree = ('xgb_anchor_zeroshot_cal' in c['models']
-                                 and not c['data'].get('source_run_id')
-                                 and not completed(src_tree_dir))
+                zs_tree_specs = [
+                    (m, tag) for m, tag in [
+                        ('xgb_anchor_zeroshot_cal', 'xgb_anchor'),
+                        ('rf_anchor_zeroshot_cal', 'rf_anchor'),
+                    ] if m in c['models']
+                ]
+                need_src_tree = any(
+                    not c['data'].get('source_run_id')
+                    and not completed(resolve_source_directory(c, feature, seed, tag))
+                    for _, tag in zs_tree_specs
+                )
                 if need_src_data or need_src_tree:
                     from .io import seed_for
                     n_win = max(c['training']['train_windows'], len(sources) * 100)
                     print(f'Sampling {n_win} cross-site anchor windows from {len(sources)} sources (seed={seed})...', flush=True)
                     source_tree_dataset = sample_anchor_dataset(sources, n_win, c, seed_for(seed, 'source_tree_sampler'))
-                if 'xgb_anchor_zeroshot_cal' in c['models']:
+                for zs_model, tag in zs_tree_specs:
+                    src_tree_dir = resolve_source_directory(c, feature, seed, tag)
                     if c['data'].get('source_run_id'):
                         if not completed(src_tree_dir):
                             raise RuntimeError(f'Referenced source_run_id tree checkpoint not complete: {src_tree_dir}')
                     elif not completed(src_tree_dir):
-                        print(f'Training cross-site source-only xgb_anchor ({feature}, seed {seed})', flush=True)
+                        print(f'Training cross-site source-only {tag} ({feature}, seed {seed})', flush=True)
                         train_source_tree(sources, seed_records, c, seed, src_tree_dir,
-                                          source_dataset=source_tree_dataset)
+                                          source_dataset=source_tree_dataset, kind=tag)
                         mark_complete(src_tree_dir, [
                             src_tree_dir/'model.joblib', src_tree_dir/'search.csv',
                             src_tree_dir/'training_summary.json',
@@ -261,8 +270,9 @@ def train(c):
                         train_pooled_tree(model, site, sources, seed_records, c, seed, directory,
                                           source_dataset=source_tree_dataset)
                         files += [directory/'model.joblib', directory/'search.csv']
-                    elif model == 'xgb_anchor_zeroshot_cal':
-                        src_dir = resolve_source_directory(c, feature, seed, 'xgb_anchor')
+                    elif model in ['xgb_anchor_zeroshot_cal', 'rf_anchor_zeroshot_cal']:
+                        tag = 'rf_anchor' if model == 'rf_anchor_zeroshot_cal' else 'xgb_anchor'
+                        src_dir = resolve_source_directory(c, feature, seed, tag)
                         src_ckpt = src_dir/'model.joblib'
                         atomic_json(directory/'training_summary.json', {
                             'training': 'none_zeroshot', 'model': model,
@@ -338,8 +348,9 @@ def predict(c, splits=('calibration', 'test')):
             predictor = MdsPredictor(c['execution']['rscript'])
         elif model in ['xgb', 'xgb_anchor', 'rf', 'rf_anchor', 'mlp', 'xgb_anchor_pooled', 'rf_anchor_pooled']:
             predictor = joblib.load(directory/'model.joblib')
-        elif model == 'xgb_anchor_zeroshot_cal':
-            src_dir = resolve_source_directory(c, feature, seed, 'xgb_anchor')
+        elif model in ['xgb_anchor_zeroshot_cal', 'rf_anchor_zeroshot_cal']:
+            tag = 'rf_anchor' if model == 'rf_anchor_zeroshot_cal' else 'xgb_anchor'
+            src_dir = resolve_source_directory(c, feature, seed, tag)
             predictor = joblib.load(src_dir/'model.joblib')
         elif model == 'saits':
             predictor = load_saits(directory/'saits.pt', site, c)

@@ -15,7 +15,8 @@ SOIL_FEATURE_GROUPS = {'soil_hydro_v2', 'baseline_soil_hydro'}
 UNMANAGED_WETLAND_CLASSES = ['Bog', 'Fen', 'Marsh', 'Swamp',
                              'Wet tundra', 'Salt marsh', 'Mangrove', 'MANGROVE']
 MODELS = ['linear', 'xgb', 'xgb_anchor', 'rf', 'rf_anchor', 'mlp',
-          'xgb_anchor_zeroshot_cal', 'xgb_anchor_pooled', 'rf_anchor_pooled',
+          'xgb_anchor_zeroshot_cal', 'rf_anchor_zeroshot_cal',
+          'xgb_anchor_pooled', 'rf_anchor_pooled',
           'saits', 'mds',
           'bilstm_scratch', 'bilstm_pretrained', 'bilstm_zeroshot_cal',
           'bert_scratch', 'bert_pretrained', 'bert_scratch_long', 'bert_joint',
@@ -199,7 +200,8 @@ def needs_source(c):
     return any(m.endswith('pretrained') or m in {
         'bert_joint', 'bert_zeroshot', 'bert_zeroshot_cal',
         'bilstm_zeroshot_cal',
-        'xgb_anchor_zeroshot_cal', 'xgb_anchor_pooled', 'rf_anchor_pooled',
+        'xgb_anchor_zeroshot_cal', 'rf_anchor_zeroshot_cal',
+        'xgb_anchor_pooled', 'rf_anchor_pooled',
     } for m in c['models'])
 
 

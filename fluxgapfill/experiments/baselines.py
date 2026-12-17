@@ -90,8 +90,10 @@ def train_tree(kind, site, records, c, seed, directory):
     for trial in range(c['training']['xgb_trials']):
         if kind in ('rf', 'rf_anchor'):
             from sklearn.ensemble import RandomForestRegressor
-            params = {'n_estimators': 200, 'min_samples_leaf': int(rng.choice([2, 5, 10, 20])),
-                      'max_features': float(rng.choice([.5, .75, 1.]))}
+            mf_choice = rng.choice(['sqrt', '0.5', '1.0'])
+            max_feat = 'sqrt' if mf_choice == 'sqrt' else float(mf_choice)
+            params = {'n_estimators': 500, 'min_samples_leaf': int(rng.choice([1, 5, 20])),
+                      'max_features': max_feat}
             model = RandomForestRegressor(**params, n_jobs=c['execution']['threads'], random_state=seed)
         else:
             from xgboost import XGBRegressor
@@ -117,9 +119,8 @@ def train_tree(kind, site, records, c, seed, directory):
     return winner
 
 
-def train_source_tree(sources, records, c, seed, directory, source_dataset=None):
-    """Cross-site source-only XGBoost+Anchors (direct counterpart to bert_zeroshot_cal)."""
-    from xgboost import XGBRegressor
+def train_source_tree(sources, records, c, seed, directory, source_dataset=None, kind='xgb_anchor'):
+    """Cross-site source-only tree+anchors (direct counterpart to bert_zeroshot_cal)."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if source_dataset is None:
@@ -129,14 +130,24 @@ def train_source_tree(sources, records, c, seed, directory, source_dataset=None)
         x, y = source_dataset
     rows = validation_rows(sources, records, c)
     inputs = [build_input(s, r) for s, r in rows]
-    rng = np.random.default_rng(seed_for(seed, 'source_tree_search'))
+    rng = np.random.default_rng(seed_for(seed, kind, 'source_tree_search'))
     trials, best, winner = [], float('inf'), None
     for trial in range(c['training']['xgb_trials']):
-        params = {'n_estimators': int(rng.choice([200, 400, 600])), 'max_depth': int(rng.choice([4, 6, 8])),
-                  'learning_rate': float(rng.choice([.03, .07, .1])), 'subsample': .8,
-                  'colsample_bytree': .9, 'reg_lambda': float(rng.choice([1., 5., 10.]))}
-        model = XGBRegressor(**params, objective='reg:squarederror', tree_method='hist',
-                             n_jobs=c['execution']['threads'], random_state=seed)
+        if kind == 'rf_anchor':
+            from sklearn.ensemble import RandomForestRegressor
+            mf_choice = rng.choice(['sqrt', '0.5', '1.0'])
+            max_feat = 'sqrt' if mf_choice == 'sqrt' else float(mf_choice)
+            params = {'n_estimators': 500, 'min_samples_leaf': int(rng.choice([1, 5, 20])),
+                      'max_features': max_feat}
+            model = RandomForestRegressor(**params, max_samples=min(len(y), 50000),
+                                          n_jobs=c['execution']['threads'], random_state=seed)
+        else:
+            from xgboost import XGBRegressor
+            params = {'n_estimators': int(rng.choice([200, 400, 600])), 'max_depth': int(rng.choice([4, 6, 8])),
+                      'learning_rate': float(rng.choice([.03, .07, .1])), 'subsample': .8,
+                      'colsample_bytree': .9, 'reg_lambda': float(rng.choice([1., 5., 10.]))}
+            model = XGBRegressor(**params, objective='reg:squarederror', tree_method='hist',
+                                 n_jobs=c['execution']['threads'], random_state=seed)
         model.fit(x, y)
         predictor = TreePredictor(model, anchored=True)
         score = _eval_selection_nmae(predictor, rows, inputs)
@@ -149,7 +160,7 @@ def train_source_tree(sources, records, c, seed, directory, source_dataset=None)
     atomic_frame(pd.DataFrame(trials), directory/'search.csv')
     atomic_json(directory/'training_summary.json', {
         'fit_samples': int(len(y)), 'trials': len(trials), 'best_selection_nmae': best,
-        'device': 'cpu', 'model': 'xgb_anchor_zeroshot_cal', 'anchored': True,
+        'device': 'cpu', 'model': f'{kind}_zeroshot_cal', 'anchored': True,
         'cross_site_pooled': True, 'n_source_sites': len(sources),
         'source_sites': sorted(s.site for s in sources),
     })
@@ -182,8 +193,10 @@ def train_pooled_tree(kind, site, sources, records, c, seed, directory, source_d
         sample_weight *= len(sample_weight) / sample_weight.sum()
         if kind == 'rf_anchor_pooled':
             from sklearn.ensemble import RandomForestRegressor
-            params = {'n_estimators': 200, 'min_samples_leaf': int(rng.choice([2, 5, 10, 20])),
-                      'max_features': float(rng.choice([.5, .75, 1.]))}
+            mf_choice = rng.choice(['sqrt', '0.5', '1.0'])
+            max_feat = 'sqrt' if mf_choice == 'sqrt' else float(mf_choice)
+            params = {'n_estimators': 500, 'min_samples_leaf': int(rng.choice([1, 5, 20])),
+                      'max_features': max_feat}
             max_samples = min(len(y), 50000)
             model = RandomForestRegressor(**params, max_samples=max_samples,
                                           n_jobs=c['execution']['threads'], random_state=seed)
