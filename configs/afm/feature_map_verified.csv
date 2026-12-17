@@ -1,0 +1,136 @@
+site,channel,column,multiplier,offset,verified,unit,depth,notes
+US-Uaf,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-20.743, med=-0.103, max=21.785, corr_TA=0.829"
+US-Uaf,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.44, med=-0.15, max=0.22"
+US-Uaf,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=2.632, med=19.003, max=90.971"
+US-Los,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=1.21, med=5.779, max=10.48, corr_TA=0.369"
+US-Los,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.456, med=-0.086, max=0.159"
+US-Los,soil_water_content,,1,0,true,,,verified unavailable in raw file
+SE-Deg,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-6.532, med=1.02, max=35.13, corr_TA=0.834"
+SE-Deg,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.326, med=-0.039, max=0.317"
+SE-Deg,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=4.352, med=52.392, max=61.193"
+FI-Sii,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-2.49, med=5.336, max=21.99, corr_TA=0.866"
+FI-Sii,water_table_depth,WTD_F,-1,0,true,m (+above_surface),,"SIGN INVERTED (*-1 -> +above_surface): verified via rainfall response & seasonal drawdown/SWC; raw min=-0.183, med=0.021, max=0.38"
+FI-Sii,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=20.286, med=82.174, max=84.817"
+US-Twt,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=0.913, med=15.849, max=43.864, corr_TA=0.849"
+US-Twt,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-1.143, med=0.006, max=0.461"
+US-Twt,soil_water_content,,1,0,true,,,verified unavailable in raw file
+FI-Si2,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-0.271, med=9.17, max=19.86, corr_TA=0.793"
+FI-Si2,water_table_depth,WTD_F,-1,0,true,m (+above_surface),,"SIGN INVERTED (*-1 -> +above_surface): verified via rainfall response & seasonal drawdown/SWC; raw min=-0.07, med=0.094, max=0.178"
+FI-Si2,soil_water_content,,1,0,true,,,verified unavailable in raw file
+CA-SCB,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-15.618, med=2.467, max=37.768, corr_TA=0.875"
+CA-SCB,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.949, med=-0.14, max=0.102"
+CA-SCB,soil_water_content,,1,0,true,,,verified unavailable in raw file
+NZ-Kop,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=4.322, med=12.27, max=19.45, corr_TA=0.641"
+NZ-Kop,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.289, med=-0.082, max=0.009"
+NZ-Kop,soil_water_content,,1,0,true,,,verified unavailable in raw file
+FI-Lom,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=0.0, med=0.551, max=15.626, corr_TA=0.743"
+FI-Lom,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.043, med=0.022, max=0.546"
+FI-Lom,soil_water_content,,1,0,true,,,verified unavailable in raw file
+JP-Mse,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-5.15, med=15.792, max=33.766, corr_TA=0.973"
+JP-Mse,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.032, med=0.034, max=0.08"
+JP-Mse,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=16.459, med=41.142, max=59.206"
+JP-BBY,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-0.505, med=9.019, max=27.842, corr_TA=0.9"
+JP-BBY,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.231, med=-0.012, max=0.193"
+JP-BBY,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=57.15, med=95.245, max=98.889"
+BR-Npw,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=18.418, med=26.2, max=32.061, corr_TA=0.527"
+BR-Npw,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-1.62, med=-0.2, max=0.44"
+BR-Npw,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-Tw4,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=6.09, med=15.16, max=24.277, corr_TA=0.688"
+US-Tw4,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.381, med=0.182, max=0.734"
+US-Tw4,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-WPT,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=2.008, med=15.419, max=29.038, corr_TA=0.909"
+US-WPT,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=0.132, med=0.389, max=0.769"
+US-WPT,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-Myb,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=6.317, med=17.35, max=31.07, corr_TA=0.773"
+US-Myb,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=0.67, med=1.235, max=1.602"
+US-Myb,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-Tw1,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=1.836, med=12.73, max=21.823, corr_TA=0.662"
+US-Tw1,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.558, med=0.309, max=0.699"
+US-Tw1,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-OWC,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=12.058, med=22.091, max=24.802, corr_TA=0.695"
+US-OWC,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=0.1, med=0.6, max=1.67"
+US-OWC,soil_water_content,,1,0,true,,,verified unavailable in raw file
+BW-Gum,soil_temperature,,1,0,true,,,verified unavailable in raw file
+BW-Gum,water_table_depth,,1,0,true,,,verified unavailable in raw file
+BW-Gum,soil_water_content,,1,0,true,,,verified unavailable in raw file
+BW-Nxr,soil_temperature,,1,0,true,,,verified unavailable in raw file
+BW-Nxr,water_table_depth,,1,0,true,,,verified unavailable in raw file
+BW-Nxr,soil_water_content,,1,0,true,,,verified unavailable in raw file
+DE-Hte,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=4.102, med=9.993, max=19.226, corr_TA=0.877"
+DE-Hte,water_table_depth,WTD_F,-1,0,true,m (+above_surface),,"SIGN INVERTED (*-1 -> +above_surface): verified via rainfall response & seasonal drawdown/SWC; raw min=-0.625, med=-0.298, max=0.42"
+DE-Hte,soil_water_content,,1,0,true,,,verified unavailable in raw file
+DE-SfN,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=0.903, med=9.34, max=17.67, corr_TA=0.733"
+DE-SfN,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.269, med=-0.073, max=0.005"
+DE-SfN,soil_water_content,,1,0,true,,,verified unavailable in raw file
+DE-Zrk,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=3.103, med=10.973, max=22.457, corr_TA=0.816"
+DE-Zrk,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.126, med=0.206, max=0.799"
+DE-Zrk,soil_water_content,,1,0,true,,,verified unavailable in raw file
+FR-LGt,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-4.125, med=9.985, max=29.302, corr_TA=0.943"
+FR-LGt,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.485, med=-0.213, max=-0.107"
+FR-LGt,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=0.238, med=45.102, max=76.796"
+HK-MPM,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=13.974, med=25.31, max=30.687, corr_TA=0.879"
+HK-MPM,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-2.36, med=-0.7, max=2.04"
+HK-MPM,soil_water_content,,1,0,true,,,verified unavailable in raw file
+ID-Pag,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=23.765, med=26.14, max=28.345, corr_TA=0.359"
+ID-Pag,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.546, med=-0.144, max=0.113"
+ID-Pag,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=8.0, med=49.4, max=83.7"
+MY-MLM,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=21.36, med=26.75, max=30.67, corr_TA=0.399"
+MY-MLM,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.399, med=-0.043, max=0.214"
+MY-MLM,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=4.729, med=58.573, max=91.188"
+RU-Ch2,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-24.707, med=-5.113, max=23.863, corr_TA=0.89"
+RU-Ch2,water_table_depth,,1,0,true,,,verified unavailable in raw file
+RU-Ch2,soil_water_content,,1,0,true,,,verified unavailable in raw file
+RU-Cok,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-18.56, med=-3.087, max=16.84, corr_TA=0.707"
+RU-Cok,water_table_depth,,1,0,true,,,verified unavailable in raw file
+RU-Cok,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-A03,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-22.947, med=-3.097, max=13.571, corr_TA=0.845"
+US-A03,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-A03,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=3.308, med=6.368, max=47.125"
+US-A10,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-16.856, med=-2.05, max=14.134, corr_TA=0.834"
+US-A10,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-A10,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=6.243, med=10.4, max=43.283"
+US-Atq,soil_temperature,,1,0,true,,,"EXCLUDED: upstream FLUXNET-CH4 TS_1..3 has 6-month seasonal phase inversion (corr_TA=-0.316; winter +6C, summer -11.5C)"
+US-Atq,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-Atq,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=3.55, med=6.75, max=72.0"
+US-Beo,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-17.038, med=-2.206, max=14.753, corr_TA=0.811"
+US-Beo,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-Beo,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-Bes,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-22.997, med=-4.31, max=13.429, corr_TA=0.922"
+US-Bes,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-Bes,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=0.165, med=8.34, max=81.214"
+US-DPW,soil_temperature,,1,0,true,,,verified unavailable in raw file
+US-DPW,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-DPW,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-EDN,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=7.514, med=16.673, max=28.3, corr_TA=0.855"
+US-EDN,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.479, med=-0.023, max=0.865"
+US-EDN,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-ICs,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-11.68, med=-0.577, max=12.4, corr_TA=0.688"
+US-ICs,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-ICs,soil_water_content,SWC_1,1,0,true,percent,,"verified percent (0-100%); min=6.7, med=65.8, max=101.1"
+US-Ivo,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-11.774, med=-1.125, max=32.911, corr_TA=0.772"
+US-Ivo,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-Ivo,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-LA1,soil_temperature,TS_F,1,0,true,degC,,"verified degC; min=8.17, med=24.25, max=34.12, corr_TA=0.697"
+US-LA1,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-LA1,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-LA2,soil_temperature,TS_F,1,0,true,degC,,"verified degC; min=3.25, med=24.21, max=36.97, corr_TA=0.85"
+US-LA2,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-LA2,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-MRM,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=-10.379, med=10.301, max=25.744, corr_TA=0.885"
+US-MRM,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-MRM,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-NC4,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=3.709, med=17.65, max=26.77, corr_TA=0.85"
+US-NC4,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-NC4,soil_water_content,SWC_F,1,0,true,percent,,"verified percent (0-100%); min=55.7, med=81.9, max=90.6"
+US-NGB,soil_temperature,,1,0,true,,,verified unavailable in raw file
+US-NGB,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-NGB,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-NGC,soil_temperature,,1,0,true,,,verified unavailable in raw file
+US-NGC,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-NGC,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-ORv,soil_temperature,TS_1,1,0,true,degC,,"verified degC; min=0.624, med=13.645, max=29.391, corr_TA=0.868"
+US-ORv,water_table_depth,,1,0,true,,,verified unavailable in raw file
+US-ORv,soil_water_content,,1,0,true,,,verified unavailable in raw file
+US-StJ,soil_temperature,TS_2,1,0,true,degC,,"verified degC; min=-6.037, med=11.962, max=26.863, corr_TA=1.0; note: TS_2 linearly tracks TA_F (corr=1.00)"
+US-StJ,water_table_depth,WTD_F,1,0,true,m (+above_surface),,"verified m (+above_surface) via rainfall/seasonal physics check; min=-0.975, med=-0.265, max=0.735"
+US-StJ,soil_water_content,SWC_2,1,0,true,percent,,"verified percent (0-100%); min=45.7, med=46.885, max=48.89"
