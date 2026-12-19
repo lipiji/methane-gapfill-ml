@@ -661,7 +661,7 @@ $$
 ### 12.1 推荐英文题目与更新版核心叙事
 
 - **推荐题目**（直接呼应专家 AFM 定位）：
-  > ***When does cross-site pretraining improve gap-filling of wetland methane fluxes measured by eddy covariance?***
+  > ***FluxBERT: When does cross-site pretraining improve gap-filling of wetland methane fluxes measured by eddy covariance?***
 - **核心叙事主线（四步闭环，滴水不漏）**：
   1. **问题切入**：涡度协方差湿地 $F_{\text{CH}_4}$ 观测缺测率高、连续多日停机频繁，单站表格 ML 忽视边界上下文且受短记录季节偏移制约，而社区标准 MDS 在多日长缺口上覆盖率崩塌。
   2. **严谨实验框架**：在严格外部隔离（24 非管理自然湿地 >50 km → 17 目标站）、零泄漏时间切分与物理质控下，正面对比 **18 个模型**（完整覆盖 Irvin 2021 RF/XGB/ANN/MDS、带锚点版、**同数据量 24 站联合 RF/XGB**、SAITS 与跨站 BiLSTM）。
