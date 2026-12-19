@@ -1,0 +1,5 @@
+{
+  "training": "none",
+  "model": "mds",
+  "mds_context": "visible window only; not full-record operational MDS"
+}

@@ -1,0 +1,17 @@
+Run: fluxbert_exp1_2_soil_v1
+Publication flag: True
+Models: linear, rf, rf_anchor, xgb, xgb_anchor, xgb_anchor_pooled, rf_anchor_zeroshot_cal, rf_anchor_pooled, bert_scratch, bert_zeroshot, bert_zeroshot_cal, bert_pretrained
+Sources after audit: 24
+Primary-eligible cells: 2988/3060
+Convergence audit: 0/105 curves hit best validation at last eval (105 stopped early).
+Sequence models reuse fluxgapfill.models.transformer.FluxBERT / FluxGPT and _SeqEncoderModule.
+Negative paired delta favors the reference pretrained model named in each contrast. Seeds are averaged within site.
+Fixed-gap conditions are independent scenarios; realistic masks hide all sampled gaps jointly.
+Missing predictions and insufficient gap counts are excluded explicitly, not filled with favorable scores.
+Site inference and 50-km connected-component cluster sensitivity are reported separately. Inspect missing coordinates and cluster definitions.
+Holm families retain planned sizes (F1=6, F2=4, F3=6, F4=2, F5_zeroshot=6, F6_scratch=4, F7_long_gap=3, F8=2) even if some comparators are absent.
+FluxGPT uses the original causal attention; no recursive feedback of predictions is added.
+Intervals use calibration gaps only. Temporal dependence and distribution shift remain limitations.
+MDS, if included, is REddyProc under the visible-window restriction, not full-record operational MDS.
+SAITS, if included, uses official native masking and its own validation objective; compute is not matched.
+Integrated accuracy is assessed only on complete-truth gaps; no annual true-budget accuracy is claimed.

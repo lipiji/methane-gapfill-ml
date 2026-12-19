@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "created_utc": "2026-12-19T09:09:33.713856+00:00",
+  "config": {
+    "run_id": "fluxbert_extra_mds_v1_5fefad9fc8",
+    "publication": true,
+    "data": {
+      "target_root": "/data/pjli/workspace/jiaxing/methane-gapfill-ml/data",
+      "archive_root": "/data/pjli/workspace/jiaxing/methane-gapfill-ml/data/FLUXNET_CH4",
+      "metadata_path": "/data/pjli/workspace/jiaxing/methane-gapfill-ml/data/FLUXNET_CH4/FLX_AA-Flx_CH4-META_20201112135337801132.csv",
+      "output_root": "/data/pjli/workspace/jiaxing/methane-gapfill-ml/data/afm_runs",
+      "feature_map": null,
+      "source_run_id": null,
+      "target_sites": [
+        "US-Uaf",
+        "US-Los",
+        "SE-Deg",
+        "FI-Sii",
+        "US-Twt",
+        "FI-Si2",
+        "CA-SCB",
+        "NZ-Kop",
+        "FI-Lom",
+        "JP-Mse",
+        "JP-BBY",
+        "BR-Npw",
+        "US-Tw4",
+        "US-WPT",
+        "US-Myb",
+        "US-Tw1",
+        "US-OWC"
+      ],
+      "excluded_source_sites": [
+        "US-Uaf",
+        "US-Los",
+        "SE-Deg",
+        "FI-Sii",
+        "US-Twt",
+        "FI-Si2",
+        "CA-SCB",
+        "NZ-Kop",
+        "FI-Lom",
+        "JP-Mse",
+        "JP-BBY",
+        "BR-Npw",
+        "US-Tw4",
+        "US-WPT",
+        "US-Myb",
+        "US-Tw1",
+        "US-OWC"
+      ],
+      "source_sites": [],
+      "source_limit": null,
+      "source_distance_km": 50.0,
+      "source_classes": [
+        "Bog",
+        "Fen",
+        "Marsh",
+        "Swamp",
+        "Wet tundra",
+        "Salt marsh",
+        "Mangrove",
+        "MANGROVE"
+      ],
+      "source_min_fit_observations": 2000,
+      "max_rows": null
+    },
+    "split": {
+      "fit": 0.6,
+      "selection": 0.15,
+      "calibration": 0.1,
+      "test": 0.15
+    },
+    "features": [
+      "baseline"
+    ],
+    "seeds": [
+      101,
+      202,
+      303
+    ],
+    "models": [
+      "mds"
+    ],
+    "scenes": {
+      "window": 384,
+      "gaps": [
+        1,
+        12,
+        48,
+        144,
+        336
+      ],
+      "max_gaps": 32,
+      "truth_fraction": 0.25,
+      "min_summary_gaps": 5,
+      "realistic_fractions": []
+    },
+    "network": {
+      "d_model": 768,
+      "heads": 12,
+      "layers": 6,
+      "feedforward": 3072,
+      "dropout": 0.1,
+      "time_frequencies": 6,
+      "norm_first": true,
+      "activation": "gelu"
+    },
+    "training": {
+      "source_steps": 8000,
+      "target_steps": 4000,
+      "long_steps": 12000,
+      "joint_steps": 12000,
+      "joint_source_probability": 0.8,
+      "batch_size": 64,
+      "accumulate": 1,
+      "lr": 0.0003,
+      "weight_decay": 0.01,
+      "validate_every": 100,
+      "checkpoint_every": 200,
+      "fit_fraction": 1.0,
+      "fit_sampling": "stratified_observed_days",
+      "lr_schedule": "warmup_cosine",
+      "warmup_steps": 300,
+      "min_lr_ratio": 0.05,
+      "patience_validations": 10,
+      "min_steps": 1000,
+      "amp": true,
+      "keep_resume_checkpoint": false,
+      "train_windows": 1500,
+      "xgb_trials": 12,
+      "saits_epochs": 20,
+      "saits_patience": 4,
+      "validation_gaps": 8
+    },
+    "evaluation": {
+      "coverages": [
+        0.5,
+        0.8,
+        0.9,
+        0.95
+      ],
+      "bootstrap": 5000,
+      "min_calibration_blocks": 20,
+      "spatial_cluster_km": 50.0
+    },
+    "execution": {
+      "device": "cpu",
+      "threads": 8,
+      "rscript": "Rscript"
+    }
+  },
+  "config_sha256": "5f94ef60ed1cc0082d73e15a2d4a0e0e2a2fcff61e8acaf3cf6850608ba58471",
+  "code_sha256": "38095c8187a6a5baf5ce0d1b7e1cb846915bb607e36328601bc5fedb0e82993f",
+  "prepared": true,
+  "environment": {
+    "python": "3.13.9 | packaged by Anaconda, Inc. | (main, Oct 21 2025, 19:16:10) [GCC 11.2.0]",
+    "executable": "/data/pjli/anaconda3/bin/python",
+    "platform": "Linux-4.18.0-348.7.1.el8_5.x86_64-x86_64-with-glibc2.28",
+    "packages": {
+      "numpy": "2.3.5",
+      "pandas": "2.3.3",
+      "torch": "2.12.0+cu126",
+      "scikit-learn": "1.7.2",
+      "scipy": "1.16.3",
+      "pyarrow": "21.0.0",
+      "xgboost": "3.2.0",
+      "matplotlib": "3.10.6",
+      "pypots": "2.1"
+    },
+    "cuda_available": true,
+    "torch_cuda": "12.6",
+    "gpu": "NVIDIA GeForce RTX 3090"
+  },
+  "prepared_artifacts": {
+    "inventory.csv": "9543b15f377dcff5d3d5b455ecda3e921d3148e30cf1ce5a29da2a6b43e3f9db",
+    "target_sites.csv": "9543b15f377dcff5d3d5b455ecda3e921d3148e30cf1ce5a29da2a6b43e3f9db",
+    "source_sites.csv": "9264a4a43073e6278aa6c92ebff4e6aa0cd5c3cba1394b29133d1304e6df0eb2",
+    "site_exclusion_log.csv": "9264a4a43073e6278aa6c92ebff4e6aa0cd5c3cba1394b29133d1304e6df0eb2",
+    "splits.csv": "d18c1565ad4dee895ab50316ceb40509d279e68edf427d2fa0413284d48fb17a",
+    "site_roles.json": "048ea5a492c8a7f118a8bbfea54ab857000ac557bc1ecca7c5b19eef43f85309",
+    "input_hashes.json": "68b1d73cfd782e78a792291ed237206b30ebe582cf3c8e856b2d096b6e283344",
+    "scenes.json": "e1a295c93565f32cc97b41cf4c9e1d4ba5b776c65a7501971f785ace8747c897",
+    "support.csv": "f1081b0d77477c353b5dd16e3c86bbdd95699c34b431366cc5207d257d9aed23",
+    "metadata_warnings.csv": "0e99fd66238405dce9ef76626318686602a80d881499a50aa7acd77f29b1d447",
+    "unsupported_splits.csv": "46296a76dfdcd2dd2154a73ecb8b45213cb67ce96fd840bcd7f673c33eff5970",
+    "feature_availability.csv": "669952248bf418c169403c33811a9dbce529a763994525e25b777e4970056fd2",
+    "sites/US-Uaf.parquet": "d6b58aa592bf442576c6ae14d273702a97fd8217a67ca026db9d639f6aa9c30e",
+    "sites/US-Los.parquet": "422c071c3fa04a55ceefc556125dea3021e24a31ae6fd2f2314426d43d69d97c",
+    "sites/SE-Deg.parquet": "4582474ef2beb6c7e01408435a7b4c0386db758a9888d1eea51ecb4d02b748ce",
+    "sites/FI-Sii.parquet": "aa0125c1b9931020708d796e51f9c56eeca4bcd8fe69c116230642200ba1a221",
+    "sites/US-Twt.parquet": "814ff2f067755f3b45b745b8b76e867e0747f08b890700e042912cb6130277d7",
+    "sites/FI-Si2.parquet": "5bc7916bb64354b9e8eacddef7c14e04daa35019b84a0461eba2229ee24fc5ae",
+    "sites/CA-SCB.parquet": "bc7b2a815c64c9ed7407202e65002218f4db9bb7bc94f8a69e71317e20abf255",
+    "sites/NZ-Kop.parquet": "089a429480fa84ab1141bafceb97083d9ce2890adf4651df51c93506d96d404c",
+    "sites/FI-Lom.parquet": "e19260c1cf13c0190d1b21e49bb7d4db87b386493d189c56aea13ce12b5e9a7c",
+    "sites/JP-Mse.parquet": "db21c6aedff2c5c2bf60b89822dd5daf97af4d92bd6cb8d7d62eedf5bb0b343f",
+    "sites/JP-BBY.parquet": "e714a642a1d3e713153dac32c2f4a4554e918efb8ea50b35f3d08e17e634d1bc",
+    "sites/BR-Npw.parquet": "385112620ff85292b83d41f8a99aea7a73a3ead81f664c7c32b79cc376608036",
+    "sites/US-Tw4.parquet": "30eee4e9d06d3cdecc340215b018ef4ebffd64ae0b5921bef50b45b0bb343771",
+    "sites/US-WPT.parquet": "1f70cd17ddc358b59a117c4c79c486a9e3ae30593ee365e3d168b2efe235f87c",
+    "sites/US-Myb.parquet": "8bd2f998b57409eeafd837970df5ecfa7de60a9972dc900368fa495b612444db",
+    "sites/US-Tw1.parquet": "820c9e3128ec5bb44f63c083c35010b5bc9dd490ce94df219bc6bc2860224da8",
+    "sites/US-OWC.parquet": "91da4f44eb21a189c0e32995db5bb989e62a8e57b9adc22f1932043af189c99b"
+  }
+}

@@ -1,0 +1,13 @@
+run_id,site,model,n_scenes_tested,max_input_x_diff,max_visible_y_diff,max_obs_mask_diff,max_prediction_diff,passed
+fluxbert_exp1_2_baseline_v1,JP-Mse,linear,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,JP-Mse,xgb_anchor,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,JP-Mse,bert_pretrained,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,JP-Mse,bert_zeroshot_cal,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-Uaf,linear,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-Uaf,xgb_anchor,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-Uaf,bert_pretrained,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-Uaf,bert_zeroshot_cal,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-OWC,linear,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-OWC,xgb_anchor,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-OWC,bert_pretrained,8,0.0,0.0,0.0,0.0,True
+fluxbert_exp1_2_baseline_v1,US-OWC,bert_zeroshot_cal,8,0.0,0.0,0.0,0.0,True

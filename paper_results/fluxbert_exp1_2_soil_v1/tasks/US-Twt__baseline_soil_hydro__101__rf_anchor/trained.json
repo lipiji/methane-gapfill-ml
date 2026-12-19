@@ -1,0 +1,9 @@
+{
+  "artifacts": {
+    "preprocessing.json": "1de7e01c9c2197c8b8cd8ee147c3da5043975cb331cc1d51e67c8d2dfc870068",
+    "model.joblib": "a689dbb7eb89e10a2c93eacba2c0b2892333108db3aa7c052873e5c87d10e1c1",
+    "search.csv": "61a6c464cbac8cef59995eeac913064a05c4b7c663212718a7a4ac0404ef981a",
+    "training_summary.json": "ad6bbda7ca22500e62c93ac00018f06a23c0f3b2f8d1ee10c211a82a7d5cd192"
+  },
+  "elapsed_seconds": 920.0797410269734
+}

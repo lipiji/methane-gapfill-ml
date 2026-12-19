@@ -1,0 +1,9 @@
+{
+  "artifacts": {
+    "best.pt": "796acb4baee5bf1b985d51779052e6108869db8c3078a8c56627905e6e1225e3",
+    "preprocessing.json": "916d792717b81b3d1a803e7708810f86259430c0f655fdb3865e189b882a820a",
+    "source_y_stats.json": "56f083696e9b7479e5df16a5949c34e0909e6cd072a01f80d5a5ee5816292b34",
+    "learning_curve.csv": "f7d0967a1aa418bcbe716a96243977547809173cebc3a7b9a7f812c7f88ee5c7",
+    "training_summary.json": "d09f6bf4b6a03890853153f3a875743a47ebd3d16132846996a5649ef8a39331"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "baseline_run": "data/afm_runs/fluxbert_exp1_2_baseline_v1",
+  "extra_runs": [
+    "data/afm_runs/fluxbert_exp1_saits_baseline_v1",
+    "data/afm_runs/fluxbert_extra_ml_baselines_v1",
+    "data/afm_runs/fluxbert_extra_bilstm_v1",
+    "data/afm_runs/fluxbert_extra_mds_v1_5fefad9fc8",
+    "data/afm_runs/fluxbert_exp1_2_soil_v1",
+    "data/afm_runs/fluxbert_exp3_frac10_baseline_v1_fa291b1bf6",
+    "data/afm_runs/fluxbert_exp3_frac25_baseline_v1",
+    "data/afm_runs/fluxbert_exp3_frac50_baseline_v1",
+    "data/afm_runs/fluxbert_exp4_14d_baseline_v1"
+  ],
+  "e00_leakage_all_passed": true,
+  "e00_budget_rows": 170,
+  "e02_ta_wtd_models": 43,
+  "e03_rows": 2,
+  "e04_rows": 15,
+  "e05_rows": 4,
+  "e06_inflection_rows": 34,
+  "e06_realistic_rows": 34,
+  "e07_contrasts": 18
+}

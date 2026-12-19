@@ -1,0 +1,3 @@
+site,field,value,warning
+FI-Si2,SITE_CLASSIFICATION,MANGROVE,Mangrove classification at absolute latitude > 40; verify original metadata. No automatic correction.
+FI-Sii,SITE_CLASSIFICATION,MANGROVE,Mangrove classification at absolute latitude > 40; verify original metadata. No automatic correction.

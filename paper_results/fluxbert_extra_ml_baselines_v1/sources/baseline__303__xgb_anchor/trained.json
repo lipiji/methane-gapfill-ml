@@ -1,0 +1,7 @@
+{
+  "artifacts": {
+    "model.joblib": "2e8e6075fd49f5bea02e5f7f9d052589b2dbd88296c2501d73448926e0a4b148",
+    "search.csv": "c8dc2e982832472b260c2cad3b9c969d5636ba70a524424f28e0971d83c3fbac",
+    "training_summary.json": "4e2faf88e21b66c744bfb80bd9bb28b45f9f9c45742e68a7f4d4485da5a0449d"
+  }
+}

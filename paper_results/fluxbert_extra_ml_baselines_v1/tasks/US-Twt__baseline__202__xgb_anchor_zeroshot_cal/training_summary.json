@@ -1,0 +1,10 @@
+{
+  "training": "none_zeroshot",
+  "model": "xgb_anchor_zeroshot_cal",
+  "zero_shot_mode": "target_site_scale_calibration",
+  "source_checkpoint": "/data/pjli/workspace/jiaxing/methane-gapfill-ml/data/afm_runs/fluxbert_extra_ml_baselines_v1/sources/baseline__202__xgb_anchor/model.joblib",
+  "source_checkpoint_sha256": "4840c0e114ffcb35d2f95c1b7ea033578e67ce05f610feabcd3785ee5ec353e4",
+  "source_run_id": "fluxbert_extra_ml_baselines_v1",
+  "target_fch4_used_in_training": false,
+  "target_fch4_used_in_normalization": true
+}

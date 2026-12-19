@@ -1,0 +1,9 @@
+{
+  "fit_samples": 25835,
+  "trials": 9,
+  "best_selection_nmae": 0.3209974027313225,
+  "device": "cpu",
+  "model": "mlp",
+  "anchored": false,
+  "cross_site_pooled": false
+}

@@ -1,0 +1,36 @@
+{
+  "targets": 17,
+  "seeds": 3,
+  "features": [
+    "baseline_soil_hydro"
+  ],
+  "models": [
+    "linear",
+    "rf",
+    "rf_anchor",
+    "xgb",
+    "xgb_anchor",
+    "xgb_anchor_pooled",
+    "rf_anchor_zeroshot_cal",
+    "rf_anchor_pooled",
+    "bert_scratch",
+    "bert_zeroshot",
+    "bert_zeroshot_cal",
+    "bert_pretrained"
+  ],
+  "publication": true,
+  "figures": [
+    "F01_gap_support",
+    "F02_gap_response_baseline_soil_hydro",
+    "F03_pretraining_site_effects_baseline_soil_hydro",
+    "F04_interval_coverage_baseline_soil_hydro",
+    "F05_complete_gap_integrals_baseline_soil_hydro",
+    "F06_learning_curves"
+  ],
+  "source_sites": 24,
+  "primary_eligible_test_cells": 2988,
+  "test_cells": 3060,
+  "transformer_curves": 105,
+  "curves_best_at_last_eval": 0,
+  "curves_stopped_early": 105
+}

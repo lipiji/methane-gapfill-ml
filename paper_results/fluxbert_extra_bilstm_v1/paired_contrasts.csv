@@ -1,0 +1,5 @@
+family,feature,reference,comparator,gap_steps,n_sites,n_wins,delta_nmae,ci_low,ci_high,p_raw,inference_unit,spatial_independence_assumed,n_units,coordinates_complete,p_holm,planned_family_size
+F9_bilstm,baseline,bilstm_pretrained,bilstm_scratch,0,17,15,-0.15589888890123377,-0.33687713963054244,-0.041571402926151746,0.000152587890625,site,True,17,True,0.00030517578125,2.0
+F9_bilstm,baseline,bilstm_pretrained,bilstm_scratch,0,17,15,-0.15589888890123377,-0.3791351151180314,-0.04811579146878342,0.00244140625,spatial_cluster,False,12,True,0.0048828125,2.0
+F9_bilstm,baseline,bilstm_pretrained,bilstm_zeroshot_cal,0,17,13,-0.031951029391655755,-0.05690989665125313,-0.011269927517981932,0.0055694580078125,site,True,17,True,0.0055694580078125,2.0
+F9_bilstm,baseline,bilstm_pretrained,bilstm_zeroshot_cal,0,17,13,-0.031951029391655755,-0.05516043411070164,-0.0072429508121190965,0.05224609375,spatial_cluster,False,12,True,0.05224609375,2.0

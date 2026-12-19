@@ -1,0 +1,9 @@
+{
+  "artifacts": {
+    "preprocessing.json": "ff59d0a04fd4bd395a92082fbbd77f9b1412d8fb003e02a6450984fbc6e51b43",
+    "best.pt": "809ca8eec2490fd2ead679944165db9a2a262971c39878c3c32d9ffb845289ac",
+    "learning_curve.csv": "b93189bf5e8168ce98339912cc2b7ef600e916d045b1040a497aa3d85f333ba8",
+    "training_summary.json": "36384e270df6bc4efbcac62aed16c6a2641731f9ab79863ce19d44041d18726f"
+  },
+  "elapsed_seconds": 328.0975388829829
+}
